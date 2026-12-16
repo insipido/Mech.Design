@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Four-Bar Mechanism Engineering Solver</title>
+  <style>
+    :root{--ink:#172033;--muted:#667085;--line:#d8dee8;--blue:#2563eb;--panel:#f7f9fc}
+    *{box-sizing:border-box} body{margin:0;overflow:hidden;font-family:Inter,"Segoe UI",sans-serif;color:var(--ink);background:#eef2f7}
+    header{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;background:#fff;border-bottom:1px solid var(--line)}
+    header h1{font-size:17px;margin:0} #status{font-size:12px;color:var(--muted)}
+    main{display:grid;grid-template-columns:360px minmax(0,1fr);height:calc(100vh - 58px)}
+    aside{overflow:auto;background:#fff;border-right:1px solid var(--line)}
+    details{border-bottom:1px solid var(--line)} summary{cursor:pointer;padding:12px 14px;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#475569}
+    .body{padding:12px 14px 16px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+    label{display:grid;gap:5px;font-size:11px;color:var(--muted)} input,select,button{width:100%;height:34px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff;color:var(--ink)}
+    button{cursor:pointer;font-weight700}button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button.secondary{background:#edf2f8}
+    #viewport{position:relative;min-width:0;background:#f8fafc}#canvas{width:100%;height:100%;display:block}
+    .toolbar{position:absolute;z-index:4;top:14px;left:14px;display:flex;gap:6px}.toolbar button{width:auto;padding:0 10px;background:#fff;box-shadow:0 2px 10px #7b879866}
+    .results{position:absolute;z-index:3;right:14px;top:14px;display:grid;grid-template-columns:repeat(4,112px);gap:7px}.metric{padding:9px;border:1px solid var(--line);border-radius:8px;background:#fffffff2;box-shadow:0 3px 14px #7b879833}.metric span{display:block;font-size:10px;color:var(--muted)}.metric strong{display:block;font-size:14px;margin-top:3px}
+    .animation{position:absolute;z-index:3;left:14px;bottom:14px;width:360px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fffffff2}.animation-row{display:flex;gap:6px}.animation-row button{flex:1}#angleRange{margin-top:8px}
+    #plots{position:absolute;z-index:3;right:14px;bottom:14px;width:420px;height:150px;border:1px solid var(--line);border-radius:8px;background:#fffffff2;padding:6px}#plotCanvas{width:100%;height:100%}
+    #warning{display:none;margin:8px 14px;padding:8px;border:1px solid #f59e0b;border-radius:6px;background:#fffbeb;color:#92400e;font-size:12px}
+    .lengths{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}.lengths div{padding:6px;border:1px solid var(--line);border-radius:5px;text-align:center;background:var(--panel);font-size:11px}.lengths strong{display:block;font-size:13px}
+  </style>
+</head>
+<body>
+<header><h1>Four-Bar Mechanism Engineering Solver</h1><div id="status">Ready</div></header>
+<main>
+  <aside>
+    <details open><summary>Geometry mode</summary><div class="body">
+      <label>Definition mode<select id="geometryMode"><option value="coordinates">Joint coordinates</option><option value="lengths">Link lengths</option></select></label>
+    </div></details>
+    <details id="coordinateSection" open><summary>Joint coordinates (mm)</summary><div class="body"><div id="coordinates"></div><div class="lengths" id="lengthsOutput"></div></div></details>
+    <details id="lengthSection"><summary>Link lengths and plane</summary><div class="body"><div class="grid">
+      <label>L1 ground<input id="l1" type="number" value="300" min="1" step="1"></label><label>L2 crank<input id="l2" type="number" value="100" min="1" step="1"></label>
+      <label>L3 coupler<input id="l3" type="number" value="255" min="1" step="1"></label><label>L4 rocker<input id="l4" type="number" value="158" min="1" step="1"></label>
+      <label>Crank angle deg<input id="crankAngle" type="number" value="90" step="1"></label><label>Branch<select id="branch"><option value="open">Open</option><option value="crossed">Crossed</option></select></label>
+    </div><label style="margin-top:8px">Plane<select id="plane"><option value="XY">XY</option><option value="XZ">XZ</option><option value="YZ">YZ</option></select></label></div></details>
+    <details open><summary>Joint types and axes</summary><div class="body"><div class="grid" id="jointTypes"></div><div class="grid3" id="axes" style="margin-top10px"></div></div></details>
+    <details open><summary>Mass, loads and stiffness</summary><div class="body"><div class="grid">
+      <label>Body 2 mass kg<input id="mass2" type="number" value="0.5" min="0.001" step="0.1"></label><label>Body 3 mass kg<input id="mass3" type="number" value="1.2" min="0.001" step="0.1"></label>
+      <label>Body 4 mass kg<input id="mass4" type="number" value="0.8" min="0.001" step="0.1"></label><label>Lock crank<select id="lock"><option value="false">Free</option><option value="true">Locked</option></select></label>
+      <label>Fx N<input id="fx" type="number" value="0" step="10"></label><label>Fy N<input id="fy" type="number" value="-100" step="10"></label>
+      <label>Fz N<input id="fz" type="number" value="0" step="10"></label><label>Mz Nm<input id="mz" type="number" value="0" step="1"></label>
+      <label>k translation<input id="ktr" type="number" value="100000000" min="1"></label><label>k rotational<input id="kro" type="number" value="100000" min="1"></label>
+    </div></div></details>
+    <details open><summary>Motion</summary><div class="body"><div class="grid">
+      <label>Angular speed rad/s<input id="omega" type="number" value="10" min="0.1" step="0.5"></label><label>Steps/cycle<input id="steps" type="number" value="360" min="30" max="5000" step="30"></label>
+      <label>Damping ratio<input id="damping" type="number" value="0.02" min="0" max="1" step="0.01"></label><label>Direction<select id="direction"><option value="1">Clockwise</option><option value="-1">Counter-clockwise</option></select></label>
+    </div></div></details>
+    <div id="warning"></div>
+  </aside>
+  <div id="viewport">
+    <div class="toolbar"><button id="iso">Isometric</button><button id="front">Front</button><button id="top">Top</button><button id="side">Side</button><button id="fit">Fit</button><button id="gridToggle">Grid</button></div>
+    <canvas id="canvas"></canvas>
+    <div class="results">
+      <div class="metric"><span>Mobility M</span><strong id="mobility">-</strong></div><div class="metric"><span>Overconstraint H</span><strong id="over">-</strong></div>
+      <div class="metric"><span>Crank period</span><strong id="period">-</strong></div><div class="metric"><span>Peak SDOF acceleration</span><strong id="accel">-</strong></div>
+    </div>
+    <div class="animation"><div class="animation-row"><button id="play" class="primary">Play</button><button id="pause" class="secondary">Pause</button><button id="stop" class="secondary">Stop</button><button id="reset" class="secondary">Reset</button></div><input id="angleRange" type="range" min="0" max="360" value="90" step="0.5"></div>
+    <div id="plots"><canvas id="plotCanvas"></canvas></div>
+  </div>
+</main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+const $=id=>document.getElementById(id), names=["O2","A","B","O4"];
+let scene,camera,renderer,controls,assembly,grid,links={},joints={},labels={},forceArrow,forceLabel,cycle=null,playing=false,simAngle=90,lastTime=0,requestId=0,hasValid=false;
+
+function buildInputs(){
+  $("coordinates").innerHTML=names.map(name=>`<div style="margin-bottom8px"><strong>${name}</strong><div class="grid3">${["X","Y","Z"].map(axis=>{const value=name==="O2"?0:name==="A"?(axis==="Y"?100:0):name==="B"?(axis==="X"?250:axis==="Y"?150:0):(axis==="X"?300:0);return `<label>${axis}<input id="${name}${axis}" type="number" step="1" value="${value}"></label>`}).join("")}</div></div>`).join("");
+  $("jointTypes").innerHTML=names.map(name=>`<label>${name}<select id="type${name}"><option>R</option><option>C</option><option>S</option></select></label>`).join("");
+  $("axes").innerHTML=names.map(name=>["X","Y","Z"].map(axis=>`<label>${name}${axis}<input id="axis${name}${axis}" type="number" step="0.1" value="${axis==="Z"?1:0}"></label>`).join("")).join("");
+}
+function config(){
+  const coords={};names.forEach(name=>coords[name]=["X","Y","Z"].map(axis=>+$(name+axis).value/1000));
+  const joint_axes={};names.forEach(name=>joint_axes[name]=["X","Y","Z"].map(axis=>+$("axis"+name+axis).value));
+  const inertias={2:[1e-4,4.17e-4,4.17e-4],3:[1e-4,6.50e-3,6.50e-3],4:[1e-4,1.67e-3,1.67e-3]};
+  return {geometry_mode:$("geometryMode").value,o2:coords.O2,a:coords.A,b:coords.B,o4:coords.O4,
+    l1:+$("l1").value/1000,l2:+$("l2").value/1000,l3:+$("l3").value/1000,l4:+$("l4").value/1000,
+    crank_angle_deg:+$("crankAngle").value,branch:$("branch").value,plane:$("plane").value,
+    joint_types:names.map(name=>$("type"+name).value),joint_axes,lock_crank:$("lock").value==="true",
+    masses:{2:+$("mass2").value,3:+$("mass3").value,4:+$("mass4").value},inertias,
+    load:[+$("fx").value,+$("fy").value,+$("fz").value],moment:[0,0,+$("mz").value],
+    k_trans:+$("ktr").value,k_rot:+$("kro").value,k_lock:1e6,
+    omega_2:+$("omega").value,n_steps:+$("steps").value,damping_ratio:+$("damping").value};
+}
+function vec(p){return new THREE.Vector3(p[0],p[1],p[2]||0)}
+function makeLabel(text){
+  const canvas=document.createElement("canvas");canvas.width=256;canvas.height=64;
+  const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,256,64);ctx.strokeStyle="#6b7280";ctx.strokeRect(1,1,254,62);
+  ctx.fillStyle="#172033";ctx.font="bold 30px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(text,128,32);
+  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(canvas),depthTest:false,transparent:true}));
+  sprite.scale.set(.12,.03,1);return sprite;
+}
+function makeRoundedLink(width,thickness){
+  const shape=new THREE.Shape();
+  shape.moveTo(-.5,-width/2);shape.lineTo(.5,-width/2);shape.quadraticCurveTo(.5+width/2,-width/2,.5+width/2,0);
+  shape.quadraticCurveTo(.5+width/2,width/2,.5,width/2);shape.lineTo(-.5,width/2);
+  shape.quadraticCurveTo(-.5-width/2,width/2,-.5-width/2,0);shape.quadraticCurveTo(-.5-width/2,-width/2,-.5,-width/2);
+  const geometry=new THREE.ExtrudeGeometry(shape,{depth:thickness,bevelEnabled:true,bevelSegments:3,steps1:1,bevelSize:.004,bevelThickness:.003});
+  geometry.center();return geometry;
+}
+function init(){
+  buildInputs();
+  scene=new THREE.Scene();scene.background=new THREE.Color(0xf8fafc);
+  renderer=new THREE.WebGLRenderer({canvas:$("canvas"),antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=true;
+  camera=new THREE.PerspectiveCamera(35,1,.001,20);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+  scene.add(new THREE.HemisphereLight(0xffffff,0x8f9bb3,2));const sun=new THREE.DirectionalLight(0xffffff,3);sun.position.set(1,2,3);sun.castShadow=true;scene.add(sun);
+  grid=new THREE.GridHelper(1,20,0x9aa5b5,0xd9dee7);grid.rotation.x=Math.PI/2;scene.add(grid);
+  assembly=new THREE.Group();scene.add(assembly);
+  const linkMaterial=new THREE.MeshStandardMaterial({color:0x9ca7b5,metalness:.65,roughness:.28});
+  ["L2","L3","L4"].forEach(name=>{const mesh=new THREE.Mesh(makeRoundedLink(.04,.018),linkMaterial.clone());mesh.castShadow=true;assembly.add(mesh);links[name]=mesh});
+  names.forEach(name=>{const group=new THREE.Group();const boss=new THREE.Mesh(new THREE.CylinderGeometry(.022,.022,.018,32),new THREE.MeshStandardMaterial({color:0x718096,metalness:.8,roughness:.22}));
+    boss.rotation.x=Math.PI/2;group.add(boss);const pin=new THREE.Mesh(new THREE.CylinderGeometry(.015,.015,.025,32),new THREE.MeshStandardMaterial({color:0xdde3ea,metalness:.9,roughness:.18}));
+    pin.rotation.x=Math.PI/2;group.add(pin);joints[name]=group;assembly.add(group);const label=makeLabel(name);labels[name]=label;assembly.add(label)});
+  ["L2","L3","L4"].forEach(name=>{const label=makeLabel(name);labels[name]=label;assembly.add(label)});
+  forceArrow=new THREE.ArrowHelper(new THREE.Vector3(0,-1,0),new THREE.Vector3(),.06,0xe11d48,.018,.010);assembly.add(forceArrow);forceLabel=makeLabel("F");assembly.add(forceLabel);
+  [["X",0xff5555,[1,0,0]],["Y",0x55aa55,[0,1,0]],["Z",0x5577ff,[0,0,1]]].forEach(([name,color,dir])=>scene.add(new THREE.ArrowHelper(vec(dir),new THREE.Vector3(-.42,-.22,0),.08,color,.018,.010)));
+  window.addEventListener("resize",resize);resize();setView("iso");scheduleUpdate();
+  requestAnimationFrame(animate);
+}
+function orientLink(mesh,p1,p2,width){
+  const a=vec(p1),b=vec(p2),d=b.clone().sub(a),length=d.length();
+  mesh.scale.set(length,1,1);mesh.position.copy(a.clone().add(b).multiplyScalar(.5));mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1,0,0),d.normalize());
+}
+function updateAssembly(p){
+  orientLink(links.L2,p.O2,p.A,.04);orientLink(links.L3,p.A,p.B,.04);orientLink(links.L4,p.B,p.O4,.04);
+  names.forEach(name=>{joints[name].position.copy(vec(p[name]))});
+  labels.O2.position.copy(vec(p.O2).add(new THREE.Vector3(0,.035,.03)));labels.A.position.copy(vec(p.A).add(new THREE.Vector3(0,.035,.03)));
+  labels.B.position.copy(vec(p.B).add(new THREE.Vector3(0,.035,.03)));labels.O4.position.copy(vec(p.O4).add(new THREE.Vector3(0,.035,.03)));
+  labels.L2.position.copy(vec(p.O2).add(vec(p.A)).multiplyScalar(.5).add(new THREE.Vector3(0,.035,.02)));labels.L3.position.copy(vec(p.A).add(vec(p.B)).multiplyScalar(.5).add(new THREE.Vector3(0,.035,.02)));labels.L4.position.copy(vec(p.B).add(vec(p.O4)).multiplyScalar(.5).add(new THREE.Vector3(0,.035,.02)));
+  const fx=+$("fx").value,fy=+$("fy").value,fz=+$("fz").value;const f=vec([fx,fy,fz]);
+  if(f.lengthSq()>0){assembly.remove(forceArrow);assembly.remove(forceLabel);const dir=f.clone().normalize();const magnitude=f.length();forceArrow=new THREE.ArrowHelper(dir,b.clone(),Math.min(.12,Math.max(.035,magnitude/2000)),0xe11d48,.018,.010);forceLabel=makeLabel(`F = ${magnitude.toFixed(1)} N`);forceLabel.position.copy(b.clone().add(dir.multiplyScalar(.08)));assembly.add(forceArrow);assembly.add(forceLabel)}
+}
+let updateTimer=null;
+function scheduleUpdate(){clearTimeout(updateTimer);updateTimer=setTimeout(update,120)}
+async function update(){
+  const id=++requestId;
+  try{
+    const response=await fetch("/api/solve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(config())});
+    const result=await response.json();
+    if(id!==requestId)return;
+    if(!response.ok){throw new Error(result.error||"Invalid configuration")}
+    const p=result.geometry;updateAssembly(p);
+    $("lengthsOutput").innerHTML=Object.entries(result.lengths).map(([name,value])=>`<div>${name}<strong>${(value*1000).toFixed(1)} mm</strong></div>`).join("");
+    names.forEach(name=>["X","Y","Z"].forEach((axis,i)=>{if($("geometryMode").value==="lengths")$(name+axis).value=(p[name][i]*1000).toFixed(1)}));
+    $("mobility").textContent=result.mobility;$("over").textContent=result.over_constraint;$("period").textContent=result.kinematics?`${result.kinematics.period_s.toFixed(4)} s`:"-";
+    $("accel").textContent=result.dynamics?`${result.dynamics.peak_acceleration_m_s2.toFixed(2)} m/s²`:"-";
+    const warning=$("warning");if(result.warning){warning.style.display="block";warning.textContent=result.warning;playing=false;cycle=null}else{warning.style.display="none";cycle=result.kinematics;hasValid=true}
+    $("status").textContent=result.status==="ok"?"Solver updated":"Warning: review configuration";
+    drawPlot(result);
+  }catch(error){$("status").textContent="Invalid configuration";const warning=$("warning");warning.style.display="block";warning.textContent=error.message;playing=false;cycle=null}
+}
+function setView(mode){
+  const center=new THREE.Vector3(.15,.05,0),positions={iso:[.42,-.38,.42],front:[.15,-.55,.05],top:[.15,.05,.55],side:[.55,.05,.05]};
+  camera.position.copy(center.clone().add(vec(positions[mode])));camera.up.set(0,0,1);camera.lookAt(center);controls.target.copy(center);controls.update();
+}
+function resize(){const rect=$("viewport").getBoundingClientRect();renderer.setSize(rect.width,rect.height,false);camera.aspect=rect.width/rect.height;camera.updateProjectionMatrix()}
+function fitView(){const box=new THREE.Box3().setFromObject(assembly);if(box.isEmpty())return;const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());const distance=Math.max(size.x,size.y,size.z)*2.8||.5;camera.position.copy(center.clone().add(new THREE.Vector3(distance*.8,-distance*.8,distance*.7)));camera.lookAt(center);controls.target.copy(center);controls.update()}
+function drawPlot(result){
+  const canvas=$("plotCanvas"),ctx=canvas.getContext("2d"),rect=canvas.getBoundingClientRect();canvas.width=rect.width*devicePixelRatio;canvas.height=rect.height*devicePixelRatio;ctx.scale(devicePixelRatio,devicePixelRatio);
+  ctx.clearRect(0,0,rect.width,rect.height);ctx.fillStyle="#fff";ctx.fillRect(0,0,rect.width,rect.height);ctx.strokeStyle="#d8dee8";ctx.strokeRect(.5,.5,rect.width-1,rect.height-1);
+  const values=result.kinematics?.omega3_rad_s||[];if(!values.length)return;const min=Math.min(...values),max=Math.max(...values),range=max-min||1;
+  ctx.beginPath();ctx.strokeStyle="#2563eb";ctx.lineWidth=2;values.forEach((value,i)=>{const x=i/(values.length-1)*rect.width,y=rect.height-(value-min)/range*rect.height*.8-rect.height*.1;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+  ctx.fillStyle="#667085";ctx.font="11px sans-serif";ctx.fillText("Coupler angular velocity (rad/s)",8,14);
+}
+function animate(time){
+  requestAnimationFrame(animate);
+  if(playing&&cycle&&cycle.valid){
+    if(!lastTime)lastTime=time;const elapsed=(time-lastTime)/1000;lastTime=time;
+    simAngle=(simAngle+(+$("direction").value)*elapsed*(+$("omega").value)*180/Math.PI)%360;if(simAngle<0)simAngle+=360;
+    const index=Math.round(simAngle/360*cycle.positions.length)%cycle.positions.length;const row=cycle.positions[index];
+    updateAssembly({O2:[+$("O2X").value/1000,+$("O2Y").value/1000,+$("O2Z").value/1000],A:[row[0],row[1],0],B:[row[2],row[3],0],O4:[+$("O4X").value/1000,+$("O4Y").value/1000,+$("O4Z").value/1000]});
+    $("angleRange").value=simAngle.toFixed(1);
+  }else lastTime=0;
+  controls.update();renderer.render(scene,camera);
+}
+
+["geometryMode","l1","l2","l3","l4","crankAngle","branch","plane","fx","fy","fz","mz","mass2","mass3","mass4","lock","ktr","kro","omega","steps","damping"].forEach(id=>$(id).addEventListener("input",scheduleUpdate));
+["O2","A","B","O4"].forEach(name=>["X","Y","Z"].forEach(axis=>$(name+axis).addEventListener("input",scheduleUpdate)));
+["O2","A","B","O4"].forEach(name=>$( "type"+name).addEventListener("change",scheduleUpdate));
+["O2","A","B","O4"].forEach(name=>["X","Y","Z"].forEach(axis=>$("axis"+name+axis).addEventListener("input",scheduleUpdate)));
+$("geometryMode").addEventListener("change",()=>{$("lengthSection").open=$("geometryMode").value==="lengths";$("coordinateSection").open=$("geometryMode").value==="coordinates";scheduleUpdate()});
+$("play").addEventListener("click",()=>{if(cycle){playing=true;lastTime=0}});$("pause").addEventListener("click",()=>playing=false);
+$("stop").addEventListener("click",()=>{playing=false;simAngle=90;$("angleRange").value=90;scheduleUpdate()});$("reset").addEventListener("click",()=>{playing=false;simAngle=90;$("angleRange").value=90;scheduleUpdate()});
+$("angleRange").addEventListener("input",e=>{playing=false;simAngle=+e.target.value;if(cycle){const i=Math.round(simAngle/360*cycle.positions.length)%cycle.positions.length;const row=cycle.positions[i];updateAssembly({O2:[+$("O2X").value/1000,+$("O2Y").value/1000,+$("O2Z").value/1000],A:[row[0],row[1],0],B:[row[2],row[3],0],O4:[+$("O4X").value/1000,+$("O4Y").value/1000,+$("O4Z").value/1000]})}});
+$("iso").addEventListener("click",()=>setView("iso"));$("front").addEventListener("click",()=>setView("front"));$("top").addEventListener("click",()=>setView("top"));$("side").addEventListener("click",()=>setView("side"));$("fit").addEventListener("click",fitView);$("gridToggle").addEventListener("click",()=>grid.visible=!grid.visible);
+init();
+</script>
+</body>
+</html>

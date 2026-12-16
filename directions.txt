@@ -1,0 +1,546 @@
+# CORRECTIVE DEVELOPMENT PROMPT
+## Four-Bar Mechanism Engineering Application
+### Issue Register, Development Priorities and Mandatory Acceptance Testing
+
+## 1. Objective
+
+You are responsible for correcting and completing the existing four-bar mechanism engineering application.
+
+The application consists of five files:
+
+1. `four_bar_cd_solver.py`
+2. `four_bar_interface.html`
+3. `server.py`
+4. `test_solver.py`
+5. `README.md`
+
+A source-code review has identified critical programming defects, inconsistent engineering calculations, incomplete functionality and insufficient testing.
+
+**Do not rebuild the application from scratch unless technically necessary. Correct the existing implementation while preserving working functionality.**
+
+The primary requirement remains:
+
+**One authoritative mechanism model must drive all geometry, engineering calculations, numerical outputs, graphs and 3D animation.**
+
+No engineering result may be hardcoded merely for display purposes.
+
+---
+
+# 2. Concise Issue Register
+
+Resolve the following issues in priority order.
+
+| ID | Priority | Issue | Required correction |
+|---|---|---|---|
+| I-01 | P0 | JavaScript syntax errors | Correct malformed conditional expressions and verify module execution |
+| I-02 | P0 | Inconsistent geometry calculations | Establish one authoritative geometry model |
+| I-03 | P0 | Coordinate and length modes disagree | Synchronize both input modes |
+| I-04 | P0 | Invalid geometry produces fictitious positions | Reject impossible circle intersections |
+| I-05 | P0 | Incorrect 3D distance handling | Preserve X, Y and Z coordinates throughout |
+| I-06 | P0 | Incomplete API validation | Validate inputs and return structured errors |
+| I-07 | P1 | Incorrect assembly branch tracking | Implement continuous open/crossed branch selection |
+| I-08 | P1 | Constraint matrix numerical sensitivity | Implement scaled SVD rank analysis |
+| I-09 | P1 | Joint-axis tilt inconsistencies | Use one authoritative axis definition |
+| I-10 | P1 | Static analysis inaccessible | Add crank locking/actuation controls and calculate joint reactions |
+| I-11 | P1 | Incorrect displacement units | Separate translational and rotational results |
+| I-12 | P1 | Modal analysis insufficiently validated | Use a symmetric generalized eigenvalue solver |
+| I-13 | P1 | Incorrect animation timing | Use elapsed simulation time and angular velocity |
+| I-14 | P1 | Inefficient 3D rendering | Reuse Three.js objects instead of rebuilding every frame |
+| I-15 | P1 | Incomplete mass properties | Expose masses and inertia tensors for all links |
+| I-16 | P2 | Missing velocity and acceleration analysis | Implement analytical kinematic derivatives |
+| I-17 | P2 | Missing actuator torque | Implement static and dynamic torque calculations |
+| I-18 | P2 | Simplified dynamics only | Implement validated multibody dynamics |
+| I-19 | P2 | Inadequate mechanical visualization | Improve parametric CAD-style components |
+| I-20 | P2 | Missing engineering graphs | Implement synchronized engineering plots |
+| I-21 | P0 | Insufficient automated testing | Expand unit, API and browser integration tests |
+| I-22 | P2 | Incomplete documentation | Document equations, assumptions, validation and limitations |
+
+**Priority definitions**
+
+- **P0: Blocking defects.** Must be corrected before further feature development.
+- **P1: Core engineering functionality.** Must pass validation before the application can be accepted as a functional engineering solver.
+- **P2: Advanced functionality and presentation.** Must be completed before final project acceptance.
+
+---
+
+# 3. Phase 1: P0 Blocking Corrections
+
+## Required work
+
+### 3.1 Correct JavaScript execution
+
+Fix the malformed conditional expressions in `four_bar_interface.html`.
+
+Verify:
+
+- The JavaScript module loads.
+- Three.js initializes.
+- The interface displays the mechanism.
+- API requests execute.
+- Numerical results update.
+- No uncaught browser exceptions occur.
+
+### 3.2 Establish authoritative geometry
+
+The backend must resolve and validate the mechanism geometry.
+
+The frontend must use the validated geometry returned by the backend.
+
+Remove conflicting independent geometry calculations.
+
+Support two input modes:
+
+**Coordinate mode**
+
+User defines X, Y and Z coordinates for O2, A, B and O4.
+
+Calculate all four link lengths using three-dimensional Euclidean distances.
+
+**Length mode**
+
+User defines L1, L2, L3, L4, initial crank angle, mechanism plane and assembly branch.
+
+Calculate the joint positions using exact geometric closure.
+
+Switching between modes must preserve the current mechanism whenever possible.
+
+### 3.3 Reject invalid configurations
+
+Remove arbitrary fallback coordinates.
+
+If the specified mechanism cannot close:
+
+- Return a clear error.
+- Preserve the last valid geometry for reference.
+- Mark the current input as invalid.
+- Disable invalid animation.
+- Do not display fictitious engineering results.
+
+### 3.4 Correct API validation
+
+Validate:
+
+- Positive link lengths.
+- Positive masses.
+- Valid inertia tensors.
+- Positive stiffness.
+- Valid joint types.
+- Nonzero joint-axis vectors.
+- Finite numerical inputs.
+- Valid simulation steps.
+- Valid geometry configurations.
+
+Use structured error responses.
+
+### Phase 1 acceptance tests
+
+| Test | Input/action | Expected result |
+|---|---|---|
+| AT-01 | Start application | Interface loads without JavaScript errors |
+| AT-02 | Default coordinates | O2, A, B and O4 match reference |
+| AT-03 | Change B to (260,160,0) mm | L3 and L4 update correctly |
+| AT-04 | Switch geometry modes | Geometry remains consistent |
+| AT-05 | Change L2 to 150 mm | Joint positions recalculate |
+| AT-06 | Enter impossible link lengths | Clear error; no fabricated solution |
+| AT-07 | Change O4 Z | Correct 3D distance and compatibility handling |
+| AT-08 | Send invalid API parameters | Structured validation error |
+
+**Phase 1 completion condition**
+
+All eight tests must pass.
+
+No P1 or P2 work should be accepted while P0 defects remain unresolved.
+
+---
+
+# 4. Phase 2: P1 Engineering Corrections
+
+## 4.1 Correct kinematics
+
+Implement reliable assembly branch selection.
+
+Calculate and validate:
+
+- Joint positions.
+- Link orientations.
+- Loop-closure residuals.
+- Grashof classification.
+- Full-cycle feasibility.
+- Singular configurations.
+
+Do not select the crossed branch by simply choosing the intersection farthest from the previous position.
+
+## 4.2 Correct constraint calculations
+
+Use the actual joint types, positions and axes.
+
+Calculate:
+
+\[
+M=N_{DOF}-\operatorname{rank}(A)
+\]
+
+\[
+H=N_c-\operatorname{rank}(A)
+\]
+
+Use scaled singular-value decomposition with documented tolerances.
+
+Distinguish instantaneous mobility from finite mechanism motion.
+
+## 4.3 Correct static analysis
+
+Implement accessible static analysis through the interface.
+
+Provide a crank-lock or actuator-holding option.
+
+Calculate:
+
+- Joint reaction forces.
+- Joint reaction moments.
+- Actuator holding torque.
+- Out-of-plane loads.
+- Static displacement.
+- Angular deflection.
+- Force and moment equilibrium residuals.
+
+Preserve actual applied force magnitudes.
+
+Do not combine translations and rotations into one displacement value expressed in millimetres.
+
+## 4.4 Correct modal analysis
+
+Use:
+
+\[
+K\phi=\omega_n^2M\phi
+\]
+
+Implement a suitable symmetric generalized eigenvalue solver.
+
+Identify:
+
+- Natural frequencies.
+- Rigid-body modes.
+- Invalid eigenvalues.
+- Singular or ill-conditioned systems.
+
+## 4.5 Correct animation
+
+Use:
+
+\[
+\theta_2(t)=\theta_{2,0}+\omega_2t
+\]
+
+for constant-speed actuation.
+
+The animation must follow actual elapsed simulation time.
+
+For 10 rad/s:
+
+\[
+T=0.6283\text{ s}
+\]
+
+per revolution.
+
+Use one animation loop and reusable Three.js components.
+
+### Phase 2 acceptance tests
+
+| Test | Requirement | Acceptance condition |
+|---|---|---|
+| AT-09 | Loop closure | Residual within documented tolerance |
+| AT-10 | Branch tracking | No unintended branch switching |
+| AT-11 | Constraint rank | Matches independent analytical examples |
+| AT-12 | Joint-axis modification | Constraint results respond correctly |
+| AT-13 | Static force | Actual applied magnitude preserved |
+| AT-14 | Joint reactions | Force and moment equilibrium verified |
+| AT-15 | Modal analysis | Matches independent reference solution |
+| AT-16 | Animation timing | Revolution period agrees with angular velocity |
+| AT-17 | Animation stability | No duplicate loops or uncontrolled acceleration |
+| AT-18 | Mass and stiffness changes | Relevant engineering outputs update correctly |
+
+**Phase 2 completion condition**
+
+All ten tests must pass.
+
+The application must demonstrate correct core engineering calculations before advanced functionality is added.
+
+---
+
+# 5. Phase 3: P2 Advanced Functionality
+
+## 5.1 Mechanism kinematics
+
+Implement:
+
+- Coupler angular velocity.
+- Rocker angular velocity.
+- Angular accelerations.
+- Joint linear velocities.
+- Joint linear accelerations.
+- Transmission angle.
+
+Validate against independently derived analytical results.
+
+## 5.2 Multibody dynamics
+
+Retain the simplified Newmark-Beta model only as a clearly labelled equivalent oscillator.
+
+Implement a separate multibody dynamics solver accounting for:
+
+- All link masses.
+- Inertia tensors.
+- Configuration-dependent motion.
+- Inertial forces.
+- Joint constraints.
+- Applied loads.
+- Actuator torque.
+- Dynamic joint reactions.
+
+Do not present simplified oscillator displacement as actual mechanism deformation.
+
+## 5.3 Improve the 3D mechanical model
+
+The visualization must more closely resemble the supplied white-background reference image.
+
+Implement:
+
+- Parametric solid links.
+- Rounded mechanical profiles.
+- Pivot bosses.
+- Joint pins.
+- Ground brackets.
+- Mechanical supports.
+- Joint labels.
+- Link dimensions.
+- Force arrows.
+- Torque arrows.
+- Coordinate axes.
+
+All geometry must update from the validated mechanism state.
+
+Do not use static images or disconnected graphical approximations.
+
+## 5.4 Engineering graphs
+
+Implement synchronized plots for:
+
+- Angular position.
+- Angular velocity.
+- Angular acceleration.
+- Transmission angle.
+- Actuator torque.
+- Joint reactions.
+- Dynamic displacement.
+- Dynamic acceleration.
+- Natural frequencies.
+
+The graph cursor must follow the current animation position.
+
+### Phase 3 acceptance tests
+
+| Test | Requirement | Acceptance condition |
+|---|---|---|
+| AT-19 | Kinematic derivatives | Match analytical reference results |
+| AT-20 | Actuator torque | Satisfies static/dynamic equilibrium |
+| AT-21 | Multibody dynamics | Passes independent reference cases |
+| AT-22 | CAD geometry | All mechanical components follow joint positions |
+| AT-23 | Force visualization | Arrows follow actual force vectors |
+| AT-24 | Joint-axis visualization | Axis orientation matches solver |
+| AT-25 | Engineering graphs | Results synchronize with animation |
+| AT-26 | Parameter changes | All dependent outputs update correctly |
+
+**Phase 3 completion condition**
+
+All eight tests must pass.
+
+Unsupported analyses must be explicitly identified rather than replaced with arbitrary values.
+
+---
+
+# 6. Mandatory Test Execution and Evidence
+
+The existing `test_solver.py` contains insufficient verification.
+
+Expand testing using:
+
+- Python `unittest` or Pytest.
+- NumPy/SciPy analytical reference calculations.
+- API integration tests.
+- Playwright browser tests.
+
+### Required verification levels
+
+**Level 1: Unit testing**
+
+Test individual mathematical functions.
+
+**Level 2: Engineering validation**
+
+Compare results against independent analytical solutions.
+
+**Level 3: API integration**
+
+Verify that frontend inputs reach the correct backend calculations.
+
+**Level 4: Browser interaction**
+
+Verify that all visible controls function correctly.
+
+**Level 5: End-to-end testing**
+
+Verify that changing an input updates geometry, calculations, graphs and animation consistently.
+
+### Required test report
+
+Provide a report containing:
+
+| Field | Required information |
+|---|---|
+| Test ID | AT-01 through AT-26 |
+| Description | What was tested |
+| Input | Test configuration |
+| Expected result | Independent reference value or behaviour |
+| Actual result | Measured output |
+| Error | Numerical difference where applicable |
+| Tolerance | Defined acceptance threshold |
+| Status | PASS / FAIL / BLOCKED |
+
+Do not mark a test as passed unless it was executed.
+
+Do not claim that the application is validated based solely on code inspection.
+
+If a test fails, correct the implementation and rerun the affected tests.
+
+---
+
+# 7. Development and Delivery Rules
+
+The following requirements are mandatory.
+
+1. Preserve working functionality.
+2. Correct root causes rather than applying superficial patches.
+3. Do not hardcode calculated engineering results.
+4. Use one authoritative mechanism model.
+5. Maintain consistent SI units internally.
+6. Keep the frontend and backend synchronized.
+7. Validate all inputs.
+8. Report unsupported configurations clearly.
+9. Do not fabricate spatial mechanism motion.
+10. Do not substitute simplified dynamics for full mechanism dynamics.
+11. Do not add nonfunctional controls.
+12. Provide complete replacement files.
+13. Execute automated tests.
+14. Document all remaining limitations.
+15. Do not declare completion with unresolved mandatory acceptance tests.
+
+---
+
+# 8. Required Deliverables
+
+Provide the complete updated application:
+
+1. `four_bar_cd_solver.py`
+2. `four_bar_interface.html`
+3. `server.py`
+4. `test_solver.py`
+5. `README.md`
+
+Additional modules may be introduced where justified.
+
+Also provide:
+
+- Complete installation instructions.
+- Startup instructions.
+- API documentation.
+- Engineering assumptions.
+- Numerical tolerances.
+- Automated test results.
+- Known limitations.
+- Issue-resolution register.
+
+### Issue-resolution register
+
+For each issue I-01 through I-22, report:
+
+- Issue ID.
+- Root cause.
+- Files modified.
+- Correction implemented.
+- Associated acceptance tests.
+- Test results.
+- Final status.
+
+Use the following status categories:
+
+- RESOLVED
+- PARTIALLY RESOLVED
+- BLOCKED
+- NOT STARTED
+
+---
+
+# 9. Final Acceptance Criteria
+
+The application must satisfy the following conditions:
+
+**1. Functional correctness**
+
+The interface starts and operates without syntax or runtime errors.
+
+**2. Mathematical consistency**
+
+Geometry, kinematics, constraints, statics and dynamics use one authoritative mechanism definition.
+
+**3. Parametric behaviour**
+
+Changing any relevant input automatically updates all dependent results.
+
+**4. Physical validity**
+
+Invalid configurations are rejected, and unsupported analyses are clearly identified.
+
+**5. Engineering accuracy**
+
+Calculated results agree with independent analytical or validated numerical references.
+
+**6. Graphical accuracy**
+
+The Three.js mechanism represents the calculated geometry and closely resembles the supplied mechanical reference.
+
+**7. Animation accuracy**
+
+Motion follows the validated kinematic solution and specified angular velocity.
+
+**8. Software reliability**
+
+All required automated tests pass.
+
+**9. Complete delivery**
+
+All updated files, documentation and validation evidence are supplied.
+
+---
+
+# 10. Final Instruction
+
+**Do not declare this development complete merely because the application runs or the interface displays numerical values.**
+
+A functioning interface does not establish engineering correctness.
+
+Complete the work in the defined priority order:
+
+**P0: Fix blocking defects and establish consistent geometry.**
+
+**P1: Validate the core engineering calculations and animation.**
+
+**P2: Complete advanced dynamics, engineering graphs and CAD-style visualization.**
+
+At the end of each phase, provide the corrected files and the corresponding acceptance-test results.
+
+Do not proceed to the next phase until the previous phase passes its mandatory tests.
+
+The final application must be a genuinely parametric engineering analysis tool in which user-defined geometry and physical properties determine every calculated result and graphical representation.
