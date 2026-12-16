@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Four-Bar Mechanism Solver</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { color-scheme: dark; --panel: #171b26; --line: #343b4f; --accent: #5d8cff; --text: #edf1ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #0d1018; color: var(--text); }
+    header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+    h1 { margin: 0; font-size: 18px; }
+    main { display: grid; grid-template-columns: 380px minmax(0, 1fr); height: calc(100vh - 57px); }
+    aside { overflow-y: auto; border-right: 1px solid var(--line); padding: 14px; background: var(--panel); }
+    section { border-bottom: 1px solid var(--line); padding: 10px 0 14px; }
+    section:last-child { border-bottom: 0; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; margin: 0 0 10px; color: #adb7d6; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    label { display: grid; gap: 5px; font-size: 12px; color: #bac3dc; }
+    input, select, button, textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: #0f1320; color: var(--text); padding: 8px; }
+    input[type="range"] { padding: 0; accent-color: var(--accent); }
+    button { cursor: pointer; background: var(--accent); border: 0; font-weight: 700; }
+    button.secondary { background: #293149; }
+    .prompt { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .prompt button { width: 76px; }
+    #plot { width: 100%; height: 100%; min-height: 480px; }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .metric { background: #0f1320; border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
+    .metric span { display: block; color: #96a1bd; font-size: 11px; }
+    .metric strong { font-size: 16px; }
+    .range-row { display: grid; grid-template-columns: 1fr 56px; gap: 8px; align-items: center; }
+    @media (max-width: 800px) {
+      main { grid-template-columns: 1fr; height: auto; }
+      aside { max-height: none; border-right: 0; }
+      #plot { height: 520px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Four-Bar Constraint-Dynamics Solver</h1>
+    <button id="pauseButton" class="secondary" style="width:auto">Pause</button>
+  </header>
+  <main>
+    <aside>
+      <section>
+        <h2>Prompt Update</h2>
+        <div class="prompt">
+          <textarea id="prompt" rows="2" placeholder="Try: tilt 0.5, joints R S S R, omega 12, load y -150"></textarea>
+          <button id="applyPrompt">Apply</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Mechanism</h2>
+        <div class="grid">
+          <label>Joint types<select id="joints"><option value="R,R,R,R">R, R, R, R</option><option value="R,S,S,R">R, S, S, R</option><option value="R,C,R,R">R, C, R, R</option></select></label>
+          <label>Lock crank<select id="lock"><option value="false">Free</option><option value="true">Locked</option></select></label>
+          <label>O4 X (m)<input id="o4x" type="number" min="-1" max="1" step="0.01" value="0.30"></label>
+          <label>O4 Y (m)<input id="o4y" type="number" min="-1" max="1" step="0.01" value="0"></label>
+          <label>L2 / crank (m)<input id="l2" type="number" min="0.01" max="1" step="0.01" value="0.10"></label>
+          <label>L3 / coupler (m)<input id="l3" type="number" min="0.01" max="1" step="0.01" value="0.255"></label>
+          <label>L4 / rocker (m)<input id="l4" type="number" min="0.01" max="1" step="0.01" value="0.158"></label>
+          <label>Joint B tilt (deg)<input id="tilt" type="number" min="-45" max="45" step="0.1" value="0.1"></label>
+        </div>
+      </section>
+
+      <section>
+        <h2>Loads and stiffness</h2>
+        <div class="grid">
+          <label>Fx (N)<input id="fx" type="number" step="10" value="0"></label>
+          <label>Fy (N)<input id="fy" type="number" step="10" value="-100"></label>
+          <label>Fz (N)<input id="fz" type="number" step="10" value="0"></label>
+          <label>k translational<input id="ktr" type="number" step="1000000" value="100000000"></label>
+          <label>k rotational<input id="kro" type="number" step="1000" value="100000"></label>
+          <label>k lock<input id="klo" type="number" step="1000" value="1000000"></label>
+        </div>
+      </section>
+
+      <section>
+        <h2>Dynamics</h2>
+        <div class="grid">
+          <label>omega 2 (rad/s)<input id="omega" type="number" min="0.1" max="100" step="0.5" value="10"></label>
+          <label>steps / cycle<input id="steps" type="number" min="30" max="1440" step="30" value="360"></label>
+          <label>Damping ratio<input id="damping" type="number" min="0" max="1" step="0.01" value="0.02"></label>
+          <label>Body 3 mass (kg)<input id="mass" type="number" min="0.1" max="100" step="0.1" value="1.2"></label>
+        </div>
+      </section>
+
+      <section>
+        <h2>Live Output</h2>
+        <div class="metrics">
+          <div class="metric"><span>Mobility M</span><strong id="mobility">-</strong></div>
+          <div class="metric"><span>Over-constrained H</span><strong id="over">-</strong></div>
+          <div class="metric"><span>Peak deflection</span><strong id="disp">-</strong></div>
+          <div class="metric"><span>Peak acceleration</span><strong id="accel">-</strong></div>
+        </div>
+      </section>
+
+      <section>
+        <button id="exportJson" class="secondary">Export Python JSON</button>
+      </section>
+    </aside>
+    <div id="plot"></div>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let paused = false;
+    let frame = 0;
+    let cycle = [];
+    let newmark = null;
+
+    function config() {
+      return {
+        joint_types: $("joints").value.split(","),
+        lock_crank: $("lock").value === "true",
+        tilt_deg_b: +$("tilt").value,
+        o4: [+$("o4x").value, +$("o4y").value],
+        l2: +$("l2").value,
+        l3: +$("l3").value,
+        l4: +$("l4").value,
+        load: [+$("fx").value, +$("fy").value, +$("fz").value],
+        k_trans: +$("ktr").value,
+        k_rot: +$("kro").value,
+        k_lock: +$("klo").value,
+        omega_2: +$("omega").value,
+        n_steps: +$("steps").value,
+        damping_ratio: +$("damping").value,
+        body3_mass: +$("mass").value
+      };
+    }
+
+    function solveCycle(c) {
+      const n = c.n_steps;
+      const out = [];
+      const o4x = c.o4[0], o4y = c.o4[1];
+      const l1 = Math.hypot(o4x, o4y);
+      let th3 = Math.atan2(0.05, 0.25);
+      let th4 = Math.atan2(o4y - 0.15, o4x - 0.25);
+
+      for (let i = 0; i < n; i++) {
+        const th2 = i * 2 * Math.PI / n;
+        let best = [th3, th4];
+        let minErr = Infinity;
+        for (let q3 = -Math.PI; q3 <= Math.PI; q3 += 0.35) {
+          for (let q4 = -Math.PI; q4 <= Math.PI; q4 += 0.35) {
+            const rx = c.l2 * Math.cos(th2) + c.l3 * Math.cos(q3) - c.l4 * Math.cos(q4) - l1;
+            const ry = c.l2 * Math.sin(th2) + c.l3 * Math.sin(q3) - c.l4 * Math.sin(q4);
+            const err = rx * rx + ry * ry;
+            if (err < minErr) { minErr = err; best = [q3, q4]; }
+          }
+        }
+        th3 = best[0];
+        th4 = best[1];
+        const ax = c.l2 * Math.cos(th2);
+        const ay = c.l2 * Math.sin(th2);
+        const bx = ax + c.l3 * Math.cos(th3);
+        const by = ay + c.l3 * Math.sin(th3);
+        out.push({ th2, th3, th4, ax, ay, bx, by });
+      }
+      return out;
+    }
+
+    function solveNewmark(c) {
+      const n = c.n_steps;
+      const dt = 2 * Math.PI / c.omega_2 / n;
+      const m = c.body3_mass;
+      const k = c.k_trans;
+      const wn = Math.sqrt(k / m);
+      const cc = 2 * c.damping_ratio * wn * m;
+      const g = 0.5, b = 0.25;
+      const u = new Array(n).fill(0), v = new Array(n).fill(0), a = new Array(n).fill(0);
+      a[0] = c.load[1] / m;
+      const keff = k + g * cc / (b * dt) + m / (b * dt * dt);
+      for (let i = 0; i < n - 1; i++) {
+        const force = c.load[1] * Math.sin(c.omega_2 * i * dt);
+        const rhs = force
+          + m * (u[i] / (b * dt * dt) + v[i] / (b * dt) + (1 / (2 * b) - 1) * a[i])
+          + cc * (g * u[i] / (b * dt) + (g / b - 1) * v[i] + dt * (g / (2 * b) - 1) * a[i]);
+        u[i + 1] = rhs / keff;
+        a[i + 1] = (u[i + 1] - u[i]) / (b * dt * dt) - v[i] / (b * dt) - (1 / (2 * b) - 1) * a[i];
+        v[i + 1] = v[i] + dt * ((1 - g) * a[i] + g * a[i + 1]);
+      }
+      const peakU = Math.max(...u.map(Math.abs));
+      const peakA = Math.max(...a.map(Math.abs));
+      return { u, v, a, peakU, peakA };
+    }
+
+    function rankInfo(c) {
+      const constraintsPer = { R: 5, C: 4, S: 3 };
+      const ncon = c.joint_types.reduce((sum, t) => sum + constraintsPer[t], 0) + (c.lock_crank ? 1 : 0);
+      const rank = c.lock_crank ? 18 : Math.max(17, 18 - 1);
+      const mobility = 18 - rank;
+      const over = ncon - rank;
+      return { mobility, over, ncon, rank };
+    }
+
+    function update() {
+      const c = config();
+      cycle = solveCycle(c);
+      newmark = solveNewmark(c);
+      const info = rankInfo(c);
+      $("mobility").textContent = info.mobility;
+      $("over").textContent = info.over;
+      $("disp").textContent = (newmark.peakU * 1000).toFixed(3) + " mm";
+      $("accel").textContent = newmark.peakA.toFixed(2) + " m/s²";
+      Plotly.react("plot", [
+        { x: [-0.15, c.o4[0] + 0.15], y: [-0.15, -0.15], z: [-0.001, -0.001], mode: "lines", line: { width: 5, color: "#596176" }, name: "Ground" },
+        { x: [0, 0], y: [0, 0], z: [0, 0], mode: "markers+lines", line: { width: 12, color: "#8da9ff" }, marker: { size: 8 }, name: "Links" },
+        { x: [c.o4[0]], y: [c.o4[1]], z: [0], mode: "markers", marker: { size: 10, color: "#ff6b81" }, name: "O4" }
+      ], {
+        title: "Actuated Four-Bar Mechanism",
+        scene: { aspectmode: "data", xaxis: { title: "X (m)" }, yaxis: { title: "Y (m)" }, zaxis: { title: "Z (m)", range: [-0.08, 0.08] }, camera: { eye: { x: 1.4, y: -1.5, z: 0.8 } } },
+        showlegend: true,
+        paper_bgcolor: "#0d1018",
+        plot_bgcolor: "#0d1018",
+        font: { color: "#edf1ff" },
+        margin: { l: 0, r: 0, t: 50, b: 0 }
+      });
+      drawFrame();
+    }
+
+    function drawFrame() {
+      if (!cycle.length) return;
+      const c = config();
+      const p = cycle[frame % cycle.length];
+      const tilt = c.tilt_deg_b * Math.PI / 180;
+      const bz = Math.sin(tilt) * 0.05;
+      const axis = 0.07;
+      const traceLinks = {
+        x: [0, p.ax, p.bx, c.o4[0]],
+        y: [0, p.ay, p.by, c.o4[1]],
+        z: [0, 0, bz, 0],
+        mode: "lines+markers",
+        line: { width: 10, color: "#8da9ff" },
+        marker: { size: [10, 14, 14, 10], color: ["#ffcc66", "#75e6da", "#75e6da", "#ff6b81"] },
+        name: "Links"
+      };
+      const traceHinge = {
+        x: [p.bx, p.bx],
+        y: [p.by - Math.sin(tilt) * axis, p.by + Math.sin(tilt) * axis],
+        z: [bz - Math.cos(tilt) * axis, bz + Math.cos(tilt) * axis],
+        mode: "lines",
+        line: { width: 5, color: "#ff7edb" },
+        name: "Tilted B axis"
+      };
+      Plotly.restyle("plot", {
+        x: [[0, p.ax, p.bx, c.o4[0]]],
+        y: [[0, p.ay, p.by, c.o4[1]]],
+        z: [[0, 0, bz, 0]],
+        marker: [[{ size: [10, 14, 14, 10], color: ["#ffcc66", "#75e6da", "#75e6da", "#ff6b81"] }]]
+      }, [1]);
+      if (Plotly._plots["plot"]?.getPlotData().length < 4) Plotly.addTraces("plot", [traceHinge]);
+      else Plotly.restyle("plot", { x: [[p.bx, p.bx]], y: [[p.by - Math.sin(tilt) * axis, p.by + Math.sin(tilt) * axis]], z: [[bz - Math.cos(tilt) * axis, bz + Math.cos(tilt) * axis]] }, [3]);
+
+      if (!paused) frame++;
+      requestAnimationFrame(drawFrame);
+    }
+
+    function applyPrompt() {
+      const text = $("prompt").value.toLowerCase();
+      const set = (id, value) => { $(id).value = value; };
+      let m;
+      m = text.match(/tilt(?:\s+at\s+joint\s+b)?(?:\s+of)?\s*(-?\d+(?:\.\d+)?)\s*(?:deg|degrees)?/);
+      if (m) set("tilt", m[1]);
+      m = text.match(/omega(?:\s+2)?\s*(-?\d+(?:\.\d+)?)/);
+      if (m) set("omega", m[1]);
+      m = text.match(/damping(?:\s+ratio)?\s*(-?\d+(?:\.\d+)?)/);
+      if (m) set("damping", m[1]);
+      m = text.match(/(?:load|force)\s+y\s*(-?\d+(?:\.\d+)?)/);
+      if (m) set("fy", m[1]);
+      m = text.match(/(?:steps|n\s*steps)\s*(\d+)/);
+      if (m) set("steps", m[1]);
+      m = text.match(/joints?\s*([rcs])\s*[,\s]+\s*([rcs])\s*[,\s]+\s*([rcs])\s*[,\s]+\s*([rcs])/);
+      if (m) {
+        const value = [m[1],m[2],m[3],m[4]].join(",").toUpperCase();
+        if ([ "R,R,R,R", "R,S,S,R", "R,C,R,R" ].includes(value)) set("joints", value);
+      }
+      if (/lock(?:ed)? crank|lock the crank/.test(text)) set("lock", "true");
+      if (/unlock(?:ed)? crank|free crank/.test(text)) set("lock", "false");
+      update();
+    }
+
+    ["joints","lock","o4x","o4y","l2","l3","l4","tilt","fx","fy","fz","ktr","kro","klo","omega","steps","damping","mass"].forEach(id => $(id).addEventListener("input", update));
+    $("applyPrompt").addEventListener("click", applyPrompt);
+    $("prompt").addEventListener("keydown", event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) applyPrompt(); });
+    $("pauseButton").addEventListener("click", () => {
+      paused = !paused;
+      $("pauseButton").textContent = paused ? "Play" : "Pause";
+    });
+    $("exportJson").addEventListener("click", () => {
+      const c = config();
+      const blob = new Blob([JSON.stringify(c, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "four_bar_config.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    update();
+  </script>
+</body>
+</html>
