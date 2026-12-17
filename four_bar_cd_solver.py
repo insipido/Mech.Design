@@ -44,6 +44,8 @@ def circle_intersection(p0, r0, p1, r1, tolerance=1e-10):
 
     a = (r0 * r0 - r1 * r1 + d * d) / (2.0 * d)
     h_sq = r0 * r0 - a * a
+    if abs(h_sq) <= tolerance * max(r0, r1, d):
+        h_sq = 0.0
     h = float(np.sqrt(max(h_sq, 0.0)))
     midpoint = p0 + a * d_vec / d
     perpendicular = np.array([-d_vec[1], d_vec[0]]) / d
@@ -73,6 +75,55 @@ def classify_branch(candidates, o2, o4, l2, l3, l4, theta2):
     return open_candidate, crossed_candidate
 
 
+def solve_planar_pose(o2, o4, l2, l3, l4, crank_angle_deg, branch="open",
+                      reject_singular=False, singular_condition_limit=1e12):
+    o2 = _finite_vector(o2, 2, "o2")
+    o4 = _finite_vector(o4, 2, "o4")
+    lengths = np.asarray([l2, l3, l4], dtype=float)
+    if not np.all(np.isfinite(lengths)) or np.any(lengths <= 0):
+        raise ValueError("L2, L3 and L4 must be positive and finite.")
+    if not np.isfinite(crank_angle_deg):
+        raise ValueError("Crank angle must be finite.")
+    if branch not in ("open", "crossed"):
+        raise ValueError("branch must be 'open' or 'crossed'.")
+    if not np.isfinite(singular_condition_limit) or singular_condition_limit <= 1:
+        raise ValueError("singular_condition_limit must be finite and greater than one.")
+    theta2 = np.deg2rad(float(crank_angle_deg))
+    a = o2 + l2 * np.array([np.cos(theta2), np.sin(theta2)])
+    candidates = circle_intersection(a, l3, o4, l4)
+    open_b, crossed_b = classify_branch(candidates, o2, o4, l2, l3, l4, theta2)
+    b = open_b if branch == "open" else crossed_b
+    if b is None:
+        raise ValueError(f"No {branch} assembly exists at crank angle {crank_angle_deg:.9g} degrees.")
+    theta3 = float(np.arctan2(b[1] - a[1], b[0] - a[0]))
+    theta4 = float(np.arctan2(b[1] - o4[1], b[0] - o4[0]))
+    jacobian = np.array([
+        [-l3 * np.sin(theta3), l4 * np.sin(theta4)],
+        [l3 * np.cos(theta3), -l4 * np.cos(theta4)],
+    ])
+    condition = float(np.linalg.cond(jacobian))
+    if reject_singular and (
+        not np.isfinite(condition) or condition >= singular_condition_limit
+    ):
+        raise ValueError(
+            f"Kinematic configuration is singular or ill-conditioned at "
+            f"crank angle {crank_angle_deg:.9g} degrees."
+        )
+    residual = (
+        a + l3 * np.array([np.cos(theta3), np.sin(theta3)])
+        - o4 - l4 * np.array([np.cos(theta4), np.sin(theta4)])
+    )
+    return {
+        "A": a,
+        "B": b,
+        "theta2": float(theta2),
+        "theta3": theta3,
+        "theta4": theta4,
+        "loop_residual": float(np.linalg.norm(residual, ord=np.inf)),
+        "jacobian_condition": condition,
+    }
+
+
 def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
                        l2=0.100, l3=0.255, l4=0.158,
                        crank_angle_deg=90.0, branch="open", n_steps=360,
@@ -82,7 +133,7 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
     values = np.asarray([l2, l3, l4], dtype=float)
     if not np.all(np.isfinite(values)) or np.any(values <= 0):
         raise ValueError("L2, L3 and L4 must be positive and finite.")
-    if not isinstance(n_steps, int) or n_steps < 30:
+    if isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 30:
         raise ValueError("n_steps must be an integer at least 30.")
     if branch not in ("open", "crossed"):
         raise ValueError("branch must be 'open' or 'crossed'.")
@@ -90,6 +141,8 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
         raise ValueError("Initial crank angle must be finite.")
     if not np.isfinite(omega_2) or omega_2 <= 0:
         raise ValueError("omega_2 must be positive and finite.")
+    if not np.isfinite(crank_acceleration):
+        raise ValueError("crank_acceleration must be finite.")
 
     l1 = float(np.linalg.norm(o4 - o2))
     if l1 <= RANK_EPS:
@@ -100,32 +153,16 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
     positions = np.empty((n_steps, 2, 2), dtype=float)
     theta3 = np.empty(n_steps)
     theta4 = np.empty(n_steps)
-    previous_b = None
-    initial_candidates = None
     for i, angle in enumerate(theta2):
-        a = o2 + l2 * np.array([np.cos(angle), np.sin(angle)])
-        candidates = circle_intersection(a, l3, o4, l4)
-        open_b, crossed_b = classify_branch(candidates, o2, o4, l2, l3, l4, angle)
-        selected = open_b if branch == "open" else crossed_b
-        if selected is None:
-            raise ValueError(f"No {branch} assembly exists at crank angle {np.rad2deg(angle):.3f} degrees.")
-        if previous_b is not None:
-            selected = min(candidates, key=lambda b: np.linalg.norm(b - previous_b))
-            open_b, crossed_b = classify_branch(candidates, o2, o4, l2, l3, l4, angle)
-            selected = open_b if branch == "open" else crossed_b
-            if selected is None:
-                raise ValueError(f"{branch.capitalize()} branch is lost at crank angle {np.rad2deg(angle):.3f} degrees.")
-        th3 = np.arctan2(selected[1] - a[1], selected[0] - a[0])
-        th4 = np.arctan2(selected[1] - o4[1], selected[0] - o4[0])
-        residual = np.array([
-            l2 * np.cos(angle) + l3 * np.cos(th3) - l4 * np.cos(th4) - l1,
-            l2 * np.sin(angle) + l3 * np.sin(th3) - l4 * np.sin(th4),
-        ])
-        if np.linalg.norm(residual, ord=np.inf) > 1e-8:
+        pose = solve_planar_pose(
+            o2, o4, l2, l3, l4, np.rad2deg(angle), branch
+        )
+        a, selected = pose["A"], pose["B"]
+        th3, th4 = pose["theta3"], pose["theta4"]
+        if pose["loop_residual"] > 1e-8:
             raise ValueError("Four-bar loop closure residual exceeds 1e-8 m.")
         positions[i] = (a, selected)
         theta3[i], theta4[i] = th3, th4
-        previous_b = selected
 
     omega3 = np.empty(n_steps)
     omega4 = np.empty(n_steps)
@@ -144,9 +181,11 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
             [-l3 * np.sin(th3), l4 * np.sin(th4)],
             [ l3 * np.cos(th3), -l4 * np.cos(th4)],
         ])
-        rhs = -l2 * omega_2 * np.array([np.cos(angle) if False else -np.sin(angle),
-                                        np.cos(angle)])
-        qdot = np.linalg.solve(jac, rhs)
+        rhs = -l2 * omega_2 * np.array([-np.sin(angle), np.cos(angle)])
+        try:
+            qdot = np.linalg.solve(jac, rhs)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(f"Kinematic configuration is singular at crank angle {np.rad2deg(angle):.3f} degrees.") from exc
         omega3[i], omega4[i] = qdot
         va[i] = l2 * omega_2 * np.array([-np.sin(angle), np.cos(angle)])
         vb[i] = va[i] + l3 * omega3[i] * np.array([-np.sin(th3), np.cos(th3)])
@@ -158,12 +197,15 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
             [-l3 * np.cos(th3) * omega3[i], l4 * np.cos(th4) * omega4[i]],
             [-l3 * np.sin(th3) * omega3[i], l4 * np.sin(th4) * omega4[i]],
         ])
-        rhs_acc = np.array([
-            -l2 * crank_acceleration * np.sin(angle) - l2 * omega_2 ** 2 * np.cos(angle),
-            l2 * crank_acceleration * np.cos(angle) - l2 * omega_2 ** 2 * np.sin(angle),
-        ])
-        qacc_rhs = rhs_acc - jac_dot @ qdot
-        qacc = np.linalg.solve(jac, qacc_rhs)
+        crank_acc = l2 * (
+            crank_acceleration * np.array([-np.sin(angle), np.cos(angle)])
+            - omega_2 ** 2 * np.array([np.cos(angle), np.sin(angle)])
+        )
+        qacc_rhs = -crank_acc - jac_dot @ qdot
+        try:
+            qacc = np.linalg.solve(jac, qacc_rhs)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(f"Kinematic acceleration is singular at crank angle {np.rad2deg(angle):.3f} degrees.") from exc
         alpha3[i], alpha4[i] = qacc
         ab[i] = aa[i] + l3 * (
             alpha3[i] * np.array([-np.sin(th3), np.cos(th3)])
@@ -176,6 +218,16 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
             np.arccos(np.clip(abs(np.dot(coupler, rocker) / (rocker_norm)), -1.0, 1.0))
         )
 
+    loop_residual_max = max(
+        float(np.linalg.norm(
+            positions[i, 0]
+            + l3 * np.array([np.cos(theta3[i]), np.sin(theta3[i])])
+            - o4
+            - l4 * np.array([np.cos(theta4[i]), np.sin(theta4[i])]),
+            ord=np.inf,
+        ))
+        for i in range(n_steps)
+    )
     return {
         "valid": True,
         "positions": positions,
@@ -198,7 +250,7 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
         "aa": aa,
         "ab": ab,
         "transmission_angle": transmission,
-        "loop_residual_max": 0.0,
+        "loop_residual_max": loop_residual_max,
         "branch": branch,
     }
 
@@ -213,6 +265,20 @@ def wrench_column(pos, com, direction, is_moment=False):
         return np.hstack([np.zeros(3), unit])
     r = _finite_vector(pos, 3, "position") - _finite_vector(com, 3, "center of mass")
     return np.hstack([unit, np.cross(r, unit)])
+
+
+def orthonormal_reference_frame(axis):
+    unit = _finite_vector(axis, 3, "joint axis")
+    norm = float(np.linalg.norm(unit))
+    if norm <= RANK_EPS:
+        raise ValueError("Joint axis cannot be zero.")
+    unit /= norm
+    reference = np.eye(3)[int(np.argmin(np.abs(unit)))]
+    ex = np.cross(reference, unit)
+    ex /= np.linalg.norm(ex)
+    ey = np.cross(unit, ex)
+    ey /= np.linalg.norm(ey)
+    return ex, ey, unit
 
 
 def build_four_bar_system(joint_types=("R", "R", "R", "R"),
@@ -266,18 +332,9 @@ def build_four_bar_system(joint_types=("R", "R", "R", "R"),
     cols, stiffnesses, labels = [], [], []
 
     for name, pos, b1, b2, jtype in joint_defs:
-        axis = _finite_vector(joint_axes.get(name, [0.0, 0.0, 1.0]), 3, f"{name} axis")
-        norm = np.linalg.norm(axis)
-        if norm <= RANK_EPS:
-            raise ValueError(f"{name} axis cannot be zero.")
-        axis /= norm
-        reference = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) > 0.9 else np.array([1.0, 0.0, 0.0])
-        ex = np.cross(reference, axis)
-        if np.linalg.norm(ex) <= RANK_EPS:
-            ex = np.array([0.0, 1.0, 0.0])
-        ex /= np.linalg.norm(ex)
-        ey = np.cross(axis, ex)
-        ey /= np.linalg.norm(ey)
+        ex, ey, axis = orthonormal_reference_frame(
+            joint_axes.get(name, [0.0, 0.0, 1.0])
+        )
         if jtype == "R":
             axes = [(ex, False, k_trans, f"{name}_Fx"), (ey, False, k_trans, f"{name}_Fy"),
                     (axis, False, k_trans, f"{name}_Fz"), (ex, True, k_rot, f"{name}_Mx"),
@@ -301,11 +358,16 @@ def build_four_bar_system(joint_types=("R", "R", "R", "R"),
             labels.append(label)
 
     if lock_crank:
+        _, _, crank_axis = orthonormal_reference_frame(
+            joint_axes.get("O2", [0.0, 0.0, 1.0])
+        )
         col = np.zeros(n_dof)
-        col[dof_map[2]:dof_map[2] + 6] = wrench_column(pts["O2"], bodies[2]["com"], [0, 0, 1], True)
+        col[dof_map[2]:dof_map[2] + 6] = wrench_column(
+            pts["O2"], bodies[2]["com"], crank_axis, True
+        )
         cols.append(col)
         stiffnesses.append(k_lock)
-        labels.append("T_in_O2_Mz")
+        labels.append("T_in_O2_axis")
 
     A = np.column_stack(cols)
     Ke = np.diag(stiffnesses)
