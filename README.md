@@ -153,6 +153,8 @@ Verified in the final full-suite run:
 
 These measurements describe the current Chromium environment; API latency and rendered frame rate are not engineering tolerances. Exact rendered poses remain governed by the `0.01°`, `1e-8 m` length, and `1e-8 m` closure tolerances.
 
+Git implementation commit: `47501e0b3c510203eddc7a4f09b0b59246d5bf57`.
+
 ## Limitations and issue register
 
 Full spatial mechanism kinematics and animation, full multibody dynamics, validated joint reactions, and advanced engineering visualization remain unsupported. Spatial/noncoplanar inputs are reported rather than animated with fabricated positions.
