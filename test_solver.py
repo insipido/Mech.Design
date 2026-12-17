@@ -180,6 +180,63 @@ class FourBarSolverTests(unittest.TestCase):
             )
             np.testing.assert_allclose(np.delete(lock_column,np.arange(3,6)),0,atol=1e-14)
 
+    def test_full_inertia_tensor_is_preserved_in_global_mass_matrix(self):
+        geometry={"O2":[0,0,0],"A":[0,.1,0],"B":[.25,.15,0],"O4":[.3,0,0]}
+        diagonal={"2":np.diag([.001,.002,.003]),"3":np.diag([.004,.005,.006]),
+                  "4":np.diag([.007,.008,.009])}
+        offdiag={
+            "2":np.array([[.001,.0002,.000],[.0002,.002,.0001],[.000,.0001,.003]]),
+            "3":np.array([[.004,.0003,.000],[.0003,.005,.0002],[.000,.0002,.006]]),
+            "4":np.array([[.007,.0004,.000],[.0004,.008,.0003],[.000,.0003,.009]]),
+        }
+        _,_,M1,_,_,_,_=build_four_bar_system(geometry=geometry,inertias={int(k):v for k,v in diagonal.items()})
+        _,_,M2,_,_,_,_=build_four_bar_system(geometry=geometry,inertias={int(k):v for k,v in offdiag.items()})
+        difference=M2-M1
+        np.testing.assert_allclose(difference[3:6,3:6],offdiag["2"]-diagonal["2"],atol=1e-15)
+        np.testing.assert_allclose(difference[9:12,9:12],offdiag["3"]-diagonal["3"],atol=1e-15)
+        np.testing.assert_allclose(difference[15:18,15:18],offdiag["4"]-diagonal["4"],atol=1e-15)
+        self.assertGreater(float(np.linalg.norm(difference)),0)
+
+    def test_characteristic_length_scaling_preserves_rank(self):
+        geometry={"O2":[0,0,0],"A":[0,.1,0],"B":[.25,.15,0],"O4":[.3,0,0]}
+        A,*_=build_four_bar_system(joint_types=("R","R","R","R"),geometry=geometry)
+        rank_01,_,tol_01=scaled_svd_rank(A,0.1)
+        rank_03,_,tol_03=scaled_svd_rank(A,0.3)
+        rank_default,_,_=scaled_svd_rank(A)
+        self.assertEqual(rank_01,rank_03)
+        self.assertEqual(rank_01,rank_default)
+        self.assertGreater(tol_01,0)
+        self.assertGreater(tol_03,0)
+
+    def test_locked_crank_has_zero_mobility(self):
+        geometry={"O2":[0,0,0],"A":[0,.1,0],"B":[.25,.15,0],"O4":[.3,0,0]}
+        A,*_=build_four_bar_system(
+            joint_types=("R","R","R","R"),lock_crank=True,geometry=geometry,
+        )
+        rank,_,_=scaled_svd_rank(A,0.3)
+        mobility=A.shape[0]-rank
+        self.assertEqual(mobility,0)
+
+    def test_modal_negative_eigenvalue_is_unstable_not_validated(self):
+        K=-np.eye(3)
+        M=np.eye(3)
+        modal=generalized_modal(K,M)
+        self.assertEqual(modal["status"],"UNSTABLE")
+        self.assertEqual(modal["negative_eigenvalues"],3)
+        self.assertTrue(all(value is None for value in modal["frequencies_hz"]))
+        self.assertEqual(modal["engineering_validation"],"NOT_INDEPENDENTLY_VALIDATED")
+
+    def test_kinematic_derivatives_match_finite_difference(self):
+        cycle=solve_planar_cycle(n_steps=360)
+        i=90
+        h=1e-5
+        pose0=solve_planar_pose((0,0),(.3,0),.1,.25495097567963926,.15811388300841897,
+                                np.rad2deg(cycle["theta2"][i]),"open")
+        pose_plus=solve_planar_pose((0,0),(.3,0),.1,.25495097567963926,.15811388300841897,
+                                np.rad2deg(cycle["theta2"][i])+h,"open")
+        numerical_domega3=(pose_plus["theta3"]-pose0["theta3"])/(np.deg2rad(h))
+        self.assertAlmostEqual(numerical_domega3*10.0,cycle["omega3"][i],delta=2e-3)
+
 
 class MechanismApiTests(unittest.TestCase):
     @classmethod
@@ -238,6 +295,52 @@ class MechanismApiTests(unittest.TestCase):
                                    [[0,.1,0],[.25,.15,0]],atol=1e-12)
         self.assertLessEqual(result["kinematics"]["loop_residual_max"],1e-8)
         self.assertEqual(result["statics"]["force_n"],[0.0,-100.0,0.0])
+
+    def test_static_outputs_separate_translation_rotation_and_units(self):
+        status,result=self.post({
+            "geometry_mode":"coordinates","o2":[0,0,0],"a":[0,.1,0],
+            "b":[.25,.15,0],"o4":[.3,0,0],"lock_crank":True,
+            "load":[0,-100,0],"moment":[0,0,25],
+        })
+        self.assertEqual(status,200)
+        statics=result["statics"]
+        self.assertTrue(statics["available"])
+        self.assertEqual(statics["status"],"APPROXIMATE")
+        self.assertGreaterEqual(statics["translational_displacement_m"],0)
+        self.assertAlmostEqual(
+            statics["translational_displacement_mm"],
+            statics["translational_displacement_m"]*1000,
+        )
+        self.assertGreaterEqual(statics["angular_displacement_rad"],0)
+        self.assertAlmostEqual(
+            np.degrees(statics["angular_displacement_rad"]),
+            statics["angular_displacement_deg"],
+        )
+        self.assertEqual(set(statics["body_translations_m"]),{"2","3","4"})
+        self.assertEqual(set(statics["body_rotations_rad"]),{"2","3","4"})
+
+    def test_kinematic_api_names_preserve_units_and_simplified_dynamics_label(self):
+        _,result=self.post({"omega_2":10.0})
+        kinematics=result["kinematics"]
+        self.assertIn("a_linear_velocity_m_s",kinematics)
+        self.assertIn("a_linear_acceleration_m_s2",kinematics)
+        self.assertIn("b_linear_acceleration_m_s2",kinematics)
+        self.assertEqual(result["dynamics"]["status"],"APPROXIMATE")
+        self.assertIn("not four-bar structural deformation",result["dynamics"]["scope"])
+
+    def test_clockwise_direction_and_joint_reactions_are_reported(self):
+        _,clockwise=self.post({
+            "geometry_mode":"coordinates","o2":[0,0,0],"a":[0,.1,0],
+            "b":[.25,.15,0],"o4":[.3,0,0],"lock_crank":True,
+            "direction":-1,"omega_2":10.0,
+        })
+        self.assertEqual(clockwise["kinematics"]["crank_direction"],-1)
+        reactions=clockwise["statics"]["joint_reactions"]
+        self.assertEqual(set(reactions),{"O2","A","B","O4"})
+        for reaction in reactions.values():
+            self.assertEqual(len(reaction["force_n"]),3)
+            self.assertEqual(len(reaction["moment_nm"]),3)
+            self.assertEqual(reaction["status"],"APPROXIMATE")
 
     def test_coordinate_length_mode_round_trip_uses_exact_geometry(self):
         _,coordinates=self.post({

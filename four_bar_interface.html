@@ -19,7 +19,7 @@
     .toolbar{position:absolute;z-index:4;top:14px;left:14px;display:flex;gap:6px}.toolbar button{width:auto;padding:0 10px;background:#fff;box-shadow:0 2px 10px #7b879866}
     .results{position:absolute;z-index:3;right:14px;top:14px;display:grid;grid-template-columns:repeat(4,112px);gap:7px}.metric{padding:9px;border:1px solid var(--line);border-radius:8px;background:#fffffff2;box-shadow:0 3px 14px #7b879833}.metric span{display:block;font-size:10px;color:var(--muted)}.metric strong{display:block;font-size:14px;margin-top:3px}
     .animation{position:absolute;z-index:3;left:14px;bottom:14px;width:360px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fffffff2}.animation-row{display:flex;gap:6px}.animation-row button{flex:1}#angleRange{margin-top:8px}
-    #plots{position:absolute;z-index:3;right:14px;bottom:14px;width:420px;height:150px;border:1px solid var(--line);border-radius:8px;background:#fffffff2;padding:6px}#plotCanvas{width:100%;height:100%}
+    #plots{position:absolute;z-index:3;right:14px;bottom:14px;width:420px;height:170px;border:1px solid var(--line);border-radius:8px;background:#fffffff2;padding:6px}#plotCanvas{width:100%;height:132px}
     #warning{display:none;margin:8px 14px;padding:8px;border:1px solid #f59e0b;border-radius:6px;background:#fffbeb;color:#92400e;font-size:12px}
     .lengths{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}.lengths div{padding:6px;border:1px solid var(--line);border-radius:5px;text-align:center;background:var(--panel);font-size:11px}.lengths strong{display:block;font-size:13px}
   </style>
@@ -44,7 +44,7 @@
       <label>Fx N<input id="fx" type="number" value="0" step="10"></label><label>Fy N<input id="fy" type="number" value="-100" step="10"></label>
       <label>Fz N<input id="fz" type="number" value="0" step="10"></label><label>Mz Nm<input id="mz" type="number" value="0" step="1"></label>
       <label>k translation<input id="ktr" type="number" value="100000000" min="1"></label><label>k rotational<input id="kro" type="number" value="100000" min="1"></label>
-    </div></div></details>
+    </div><div id="inertiaInputs" style="margin-top:10px"></div></div></details>
     <details open><summary>Motion</summary><div class="body"><div class="grid">
       <label>Angular speed rad/s<input id="omega" type="number" value="10" min="0.1" step="0.5"></label><label>Steps/cycle<input id="steps" type="number" value="360" min="30" max="5000" step="30"></label>
       <label>Damping ratio<input id="damping" type="number" value="0.02" min="0" max="1" step="0.01"></label>      <label>Direction<select id="direction"><option value="1">Counter-clockwise</option><option value="-1">Clockwise</option></select></label>
@@ -57,9 +57,11 @@
     <div class="results">
       <div class="metric"><span>Mobility M</span><strong id="mobility">-</strong></div><div class="metric"><span>Overconstraint H</span><strong id="over">-</strong></div>
       <div class="metric"><span>Crank period</span><strong id="period">-</strong></div><div class="metric"><span>Peak SDOF acceleration</span><strong id="accel">-</strong></div>
+      <div class="metric"><span>Static translation</span><strong id="staticTranslation">-</strong></div><div class="metric"><span>Static rotation</span><strong id="staticRotation">-</strong></div>
+      <div class="metric"><span>Actuator torque</span><strong id="actuatorTorque">-</strong></div><div class="metric"><span>Natural frequency</span><strong id="naturalFrequency">-</strong></div>
     </div>
     <div class="animation"><div class="animation-row"><button id="play" class="primary">Play</button><button id="pause" class="secondary">Pause</button><button id="stop" class="secondary">Stop</button><button id="reset" class="secondary">Reset</button></div><input id="angleRange" type="range" min="0" max="360" value="90" step="0.001"></div>
-    <div id="plots"><canvas id="plotCanvas"></canvas></div>
+    <div id="plots"><select id="plotSelect" style="height:28px;margin-bottom:4px"><option value="omega3">Coupler angular velocity</option><option value="omega4">Rocker angular velocity</option><option value="alpha3">Coupler angular acceleration</option><option value="alpha4">Rocker angular acceleration</option><option value="transmission">Transmission angle</option><option value="aVelocity">A linear velocity</option><option value="bVelocity">B linear velocity</option><option value="aAcceleration">A linear acceleration</option><option value="bAcceleration">B linear acceleration</option><option value="theta2">Crank angle</option></select><canvas id="plotCanvas"></canvas></div>
   </div>
 </main>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -75,11 +77,27 @@ function buildInputs(){
   $("coordinates").innerHTML=names.map(name=>`<div style="margin-bottom:8px"><strong>${name}</strong><div class="grid3">${["X","Y","Z"].map(axis=>{const value=name==="O2"?0:name==="A"?(axis==="Y"?100:0):name==="B"?(axis==="X"?250:axis==="Y"?150:0):(axis==="X"?300:0);return `<label>${axis}<input id="${name}${axis}" type="number" step="1" value="${value}"></label>`}).join("")}</div></div>`).join("");
   $("jointTypes").innerHTML=names.map(name=>`<label>${name}<select id="type${name}"><option>R</option><option>C</option><option>S</option></select></label>`).join("");
   $("axes").innerHTML=names.map(name=>["X","Y","Z"].map(axis=>`<label>${name}${axis}<input id="axis${name}${axis}" type="number" step="0.1" value="${axis==="Z"?1:0}"></label>`).join("")).join("");
+  const defaults={2:[1e-4,4.17e-4,4.17e-4],3:[1e-4,6.50e-3,6.50e-3],4:[1e-4,1.67e-3,1.67e-3]};
+  $("inertiaInputs").innerHTML=[2,3,4].map(bid=>{
+    const matrix=[[defaults[bid][0],0,0],[0,defaults[bid][1],0],[0,0,defaults[bid][2]]];
+    return `<strong>Body ${bid} inertia kg·m² (XYZ frame)</strong><div class="grid3" style="margin:5px 0 10px">${
+      matrix.flatMap((row,r)=>row.map((value,c)=>`<label>I${r+1}${c+1}<input id="inertia${bid}_${r}_${c}" type="number" min="-1" step="0.0001" value="${value}"></label>`)).join("")
+    }</div>`;
+  }).join("");
+  [2,3,4].forEach(bid=>[0,1,2].forEach(r=>[0,1,2].forEach(c=>$(`inertia${bid}_${r}_${c}`).addEventListener("input",scheduleUpdate))));
 }
 function config(){
   const coords={};names.forEach(name=>coords[name]=["X","Y","Z"].map(axis=>+$(name+axis).value/1000));
   const joint_axes={};names.forEach(name=>joint_axes[name]=["X","Y","Z"].map(axis=>+$("axis"+name+axis).value));
-  const inertias={2:[1e-4,4.17e-4,4.17e-4],3:[1e-4,6.50e-3,6.50e-3],4:[1e-4,1.67e-3,1.67e-3]};
+  const inertias={};
+  [2,3,4].forEach(bid=>{
+    inertias[bid]=[0,1,2].map(r=>[0,1,2].map(c=>+$(`inertia${bid}_${r}_${c}`).value));
+    for(let r=0;r<3;r++)for(let c=r+1;c<3;c++){
+      const average=(inertias[bid][r][c]+inertias[bid][c][r])/2;
+      inertias[bid][r][c]=average;
+      inertias[bid][c][r]=average;
+    }
+  });
   return {geometry_mode:$("geometryMode").value,o2:coords.O2,a:coords.A,b:coords.B,o4:coords.O4,
     l1:+$("l1").value/1000,l2:+$("l2").value/1000,l3:+$("l3").value/1000,l4:+$("l4").value/1000,
     crank_angle_deg:+$("crankAngle").value,branch:$("branch").value,plane:$("plane").value,
@@ -87,7 +105,7 @@ function config(){
     masses:{2:+$("mass2").value,3:+$("mass3").value,4:+$("mass4").value},inertias,
     load:[+$("fx").value,+$("fy").value,+$("fz").value],moment:[0,0,+$("mz").value],
     k_trans:+$("ktr").value,k_rot:+$("kro").value,k_lock:1e6,
-    omega_2:+$("omega").value,n_steps:+$("steps").value,damping_ratio:+$("damping").value,
+    omega_2:+$("omega").value,direction:+$("direction").value,n_steps:+$("steps").value,damping_ratio:+$("damping").value,
     ...( $("geometryMode").value==="lengths"&&geometryFrame?{geometry_frame:geometryFrame}:{})};
 }
 function vec(p){return new THREE.Vector3(p[0],p[1],p[2]||0)}
@@ -187,6 +205,11 @@ async function update(id){
     names.forEach(name=>["X","Y","Z"].forEach((axis,i)=>{if($("geometryMode").value==="lengths")$(name+axis).value=(p[name][i]*1000).toPrecision(12)}));
     $("mobility").textContent=result.mobility;$("over").textContent=result.over_constraint;$("period").textContent=result.kinematics?`${result.kinematics.period_s.toFixed(4)} s`:"-";
     $("accel").textContent=result.dynamics?`${result.dynamics.peak_acceleration_m_s2.toFixed(2)} m/s²`:"-";
+    $("staticTranslation").textContent=result.statics?.available?`${result.statics.translational_displacement_mm.toFixed(6)} mm`:"Unsupported";
+    $("staticRotation").textContent=result.statics?.available?`${result.statics.angular_displacement_deg.toFixed(6)} deg`:"Unsupported";
+    $("actuatorTorque").textContent=result.statics?.available?`${result.statics.actuator_torque_nm.toFixed(6)} N·m`:"Unsupported";
+    const positiveFrequencies=(result.modal?.frequencies_hz||[]).filter(value=>Number.isFinite(value)&&value>0);
+    $("naturalFrequency").textContent=positiveFrequencies.length?`${positiveFrequencies[0].toFixed(3)} Hz`:"Not validated";
     const warning=$("warning");if(result.warning){warning.style.display="block";warning.textContent=result.warning;playing=false;cycle=null}else{warning.style.display="none";cycle=result.kinematics}
     $("play").disabled=!cycle;
     if(cycle){
@@ -205,9 +228,27 @@ function fitView(){const box=new THREE.Box3().setFromObject(assembly);if(box.isE
 function drawPlot(result){
   const canvas=$("plotCanvas"),ctx=canvas.getContext("2d"),rect=canvas.getBoundingClientRect();canvas.width=rect.width*devicePixelRatio;canvas.height=rect.height*devicePixelRatio;ctx.scale(devicePixelRatio,devicePixelRatio);
   ctx.clearRect(0,0,rect.width,rect.height);ctx.fillStyle="#fff";ctx.fillRect(0,0,rect.width,rect.height);ctx.strokeStyle="#d8dee8";ctx.strokeRect(.5,.5,rect.width-1,rect.height-1);
-  const values=result.kinematics?.omega3_rad_s||[];if(!values.length)return;const min=Math.min(...values),max=Math.max(...values),range=max-min||1;
+  const k=result.kinematics;
+  if(!k)return;
+  const map={
+    omega3:[k.omega3_rad_s,"Coupler angular velocity (rad/s)"],
+    omega4:[k.omega4_rad_s,"Rocker angular velocity (rad/s)"],
+    alpha3:[k.alpha3_rad_s2,"Coupler angular acceleration (rad/s²)"],
+    alpha4:[k.alpha4_rad_s2,"Rocker angular acceleration (rad/s²)"],
+    transmission:[k.transmission_angle_deg,"Transmission angle (deg)"],
+    theta2:[k.theta2_deg,"Crank angle (deg)"],
+    aVelocity:[(k.a_linear_velocity_m_s||[]).map(v=>Math.hypot(v[0],v[1],v[2])),"A linear speed (m/s)"],
+    bVelocity:[(k.b_linear_velocity_m_s||[]).map(v=>Math.hypot(v[0],v[1],v[2])),"B linear speed (m/s)"],
+    aAcceleration:[k.a_linear_acceleration_m_s2.map(v=>Math.hypot(v[0],v[1],v[2])),"A linear acceleration magnitude (m/s²)"],
+    bAcceleration:[k.b_linear_acceleration_m_s2.map(v=>Math.hypot(v[0],v[1],v[2])),"B linear acceleration magnitude (m/s²)"],
+  };
+  const [values,label]=map[$("plotSelect").value]||map.omega3;
+  if(!values?.length)return;
+  const min=Math.min(...values),max=Math.max(...values),range=max-min||1;
   ctx.beginPath();ctx.strokeStyle="#2563eb";ctx.lineWidth=2;values.forEach((value,i)=>{const x=i/(values.length-1)*rect.width,y=rect.height-(value-min)/range*rect.height*.8-rect.height*.1;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
-  ctx.fillStyle="#667085";ctx.font="11px sans-serif";ctx.fillText("Coupler angular velocity (rad/s)",8,14);
+  const cursor=((normalizedAngle(simAngle)-Math.min(...k.theta2_deg)+360)%360)/(360)*rect.width;
+  ctx.beginPath();ctx.strokeStyle="#e11d48";ctx.lineWidth=1;ctx.moveTo(cursor,.5);ctx.lineTo(cursor,rect.height-.5);ctx.stroke();
+  ctx.fillStyle="#667085";ctx.font="11px sans-serif";ctx.fillText(label,8,14);
 }
 function normalizedAngle(angle){return ((angle%360)+360)%360}
 function invalidatePoseRequests(){
@@ -318,6 +359,7 @@ function animate(time){
 $("coordinates").addEventListener("input",scheduleUpdate);
 $("jointTypes").addEventListener("change",scheduleUpdate);
 $("axes").addEventListener("input",scheduleUpdate);
+$("plotSelect").addEventListener("change",()=>{if(lastResult)drawPlot(lastResult)});
 $("geometryMode").addEventListener("change",()=>{
   if(lastResult){
     if($("geometryMode").value==="lengths"){

@@ -127,7 +127,8 @@ def solve_planar_pose(o2, o4, l2, l3, l4, crank_angle_deg, branch="open",
 def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
                        l2=0.100, l3=0.255, l4=0.158,
                        crank_angle_deg=90.0, branch="open", n_steps=360,
-                       omega_2=10.0, crank_acceleration=0.0):
+                       omega_2=10.0, crank_acceleration=0.0,
+                       singular_condition_limit=1e12):
     o2 = _finite_vector(o2, 2, "o2")
     o4 = _finite_vector(o4, 2, "o4")
     values = np.asarray([l2, l3, l4], dtype=float)
@@ -139,10 +140,12 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
         raise ValueError("branch must be 'open' or 'crossed'.")
     if not np.isfinite(crank_angle_deg):
         raise ValueError("Initial crank angle must be finite.")
-    if not np.isfinite(omega_2) or omega_2 <= 0:
-        raise ValueError("omega_2 must be positive and finite.")
+    if not np.isfinite(omega_2) or omega_2 == 0:
+        raise ValueError("omega_2 must be nonzero and finite.")
     if not np.isfinite(crank_acceleration):
         raise ValueError("crank_acceleration must be finite.")
+    if not np.isfinite(singular_condition_limit) or singular_condition_limit <= 1:
+        raise ValueError("singular_condition_limit must be finite and greater than one.")
 
     l1 = float(np.linalg.norm(o4 - o2))
     if l1 <= RANK_EPS:
@@ -155,7 +158,9 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
     theta4 = np.empty(n_steps)
     for i, angle in enumerate(theta2):
         pose = solve_planar_pose(
-            o2, o4, l2, l3, l4, np.rad2deg(angle), branch
+            o2, o4, l2, l3, l4, np.rad2deg(angle), branch,
+            reject_singular=True,
+            singular_condition_limit=singular_condition_limit,
         )
         a, selected = pose["A"], pose["B"]
         th3, th4 = pose["theta3"], pose["theta4"]
@@ -173,6 +178,8 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
     aa = np.empty((n_steps, 2))
     ab = np.empty((n_steps, 2))
     transmission = np.empty(n_steps)
+    jacobian_conditions = np.empty(n_steps)
+    singular_indices = []
 
     for i in range(n_steps):
         angle = theta2[i]
@@ -181,6 +188,14 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
             [-l3 * np.sin(th3), l4 * np.sin(th4)],
             [ l3 * np.cos(th3), -l4 * np.cos(th4)],
         ])
+        jacobian_conditions[i] = float(np.linalg.cond(jac))
+        if not np.isfinite(jacobian_conditions[i]) or jacobian_conditions[i] >= singular_condition_limit:
+            singular_indices.append(i)
+            raise ValueError(
+                f"Kinematic configuration is singular or ill-conditioned at "
+                f"crank angle {np.rad2deg(angle):.3f} degrees "
+                f"(condition number {jacobian_conditions[i]:.3e})."
+            )
         rhs = -l2 * omega_2 * np.array([-np.sin(angle), np.cos(angle)])
         try:
             qdot = np.linalg.solve(jac, rhs)
@@ -250,6 +265,9 @@ def solve_planar_cycle(o2=(0.0, 0.0), o4=(0.300, 0.0),
         "aa": aa,
         "ab": ab,
         "transmission_angle": transmission,
+        "jacobian_condition": jacobian_conditions,
+        "singular_indices": singular_indices,
+        "singular_condition_limit": float(singular_condition_limit),
         "loop_residual_max": loop_residual_max,
         "branch": branch,
     }
@@ -371,19 +389,36 @@ def build_four_bar_system(joint_types=("R", "R", "R", "R"),
 
     A = np.column_stack(cols)
     Ke = np.diag(stiffnesses)
-    m_diag = []
+    M_global = np.zeros((n_dof, n_dof), dtype=float)
     for bid in (2, 3, 4):
         inertia = bodies[bid]["inertia"]
         mass = bodies[bid]["mass"]
-        m_diag.extend([mass, mass, mass, inertia[0, 0], inertia[1, 1], inertia[2, 2]])
-    M_global = np.diag(m_diag)
+        idx = dof_map[bid]
+        M_global[idx:idx + 3, idx:idx + 3] = mass * np.eye(3)
+        M_global[idx + 3:idx + 6, idx + 3:idx + 6] = inertia
     return A, Ke, M_global, labels, pts, bodies, dof_map
 
 
-def scaled_svd_rank(A):
-    singular_values = np.linalg.svd(A, compute_uv=False)
+def scaled_svd_rank(A, characteristic_length=1.0):
+    A = np.asarray(A, dtype=float)
+    if A.ndim != 2:
+        raise ValueError("Constraint matrix must be two-dimensional.")
+    if not np.isfinite(characteristic_length) or characteristic_length <= 0:
+        raise ValueError("characteristic_length must be positive and finite.")
+    scaled_A = A.copy()
+    # Rows 3:6 of every 6-DOF body block are rotational coordinates.
+    # Multiplying rotational rows by a characteristic length gives rotational
+    # and translational generalized coordinates comparable units before rank.
+    for start in range(0, scaled_A.shape[0], 6):
+        scaled_A[start + 3:start + 6, :] *= characteristic_length
+    # Scale constraint columns to unit Euclidean norm. This removes arbitrary
+    # units and basis scaling without changing the matrix's subspace rank.
+    column_norms = np.linalg.norm(scaled_A, axis=0)
+    safe_norms = np.where(column_norms > np.finfo(float).eps, column_norms, 1.0)
+    scaled_A = A / safe_norms
+    singular_values = np.linalg.svd(scaled_A, compute_uv=False)
     scale = max(float(np.max(singular_values)) if singular_values.size else 0.0, 1.0)
-    tol = max(A.shape) * np.finfo(float).eps * scale
+    tol = max(scaled_A.shape) * np.finfo(float).eps * scale
     rank = int(np.count_nonzero(singular_values > tol))
     return rank, singular_values, tol
 
@@ -395,14 +430,39 @@ def generalized_modal(K, M):
         raise ValueError("Global stiffness matrix is not symmetric.")
     if not np.allclose(M, M.T, rtol=1e-9, atol=1e-12):
         raise ValueError("Mass matrix is not symmetric.")
-    if np.linalg.matrix_rank(M, tol=1e-12) < M.shape[0]:
+    mass_eigenvalues = np.linalg.eigvalsh(M)
+    mass_scale = max(float(np.max(np.abs(mass_eigenvalues))), 1e-12)
+    mass_tolerance = max(M.shape[0], 1) * np.finfo(float).eps * mass_scale
+    if np.any(mass_eigenvalues < -mass_tolerance):
+        raise ValueError("Mass matrix is negative definite.")
+    if np.count_nonzero(mass_eigenvalues <= mass_tolerance):
         raise ValueError("Mass matrix is singular.")
-    eigenvalues = eigvalsh(K, M)
+    if np.linalg.cond(M) >= 1e12:
+        raise ValueError("Mass matrix is ill-conditioned.")
+    eigenvalues = eigvalsh(K, M, check_finite=True)
     eigenvalues = np.real(eigenvalues)
-    frequencies = np.sqrt(np.clip(eigenvalues, 0.0, None)) / (2.0 * np.pi)
-    rigid_count = int(np.count_nonzero(eigenvalues <= 1e-8))
-    return {"frequencies_hz": frequencies.tolist(), "rigid_body_modes": rigid_count,
-            "eigenvalues": eigenvalues.tolist()}
+    stiffness_scale = max(float(np.max(np.abs(eigenvalues))), 1e-12)
+    eigenvalue_tolerance = max(K.shape[0], 1) * np.finfo(float).eps * stiffness_scale
+    negative = int(np.count_nonzero(eigenvalues < -eigenvalue_tolerance))
+    rigid_count = int(np.count_nonzero(np.abs(eigenvalues) <= eigenvalue_tolerance))
+    unstable = eigenvalues < -eigenvalue_tolerance
+    usable = ~unstable
+    frequency_values = [
+        None if unstable[i] else float(np.sqrt(max(eigenvalues[i], 0.0)) / (2.0 * np.pi))
+        for i in range(len(eigenvalues))
+    ]
+    return {
+        "frequencies_hz": frequency_values,
+        "rigid_body_modes": rigid_count,
+        "eigenvalues": eigenvalues.tolist(),
+        "negative_eigenvalues": negative,
+        "eigenvalue_tolerance": float(eigenvalue_tolerance),
+        "mass_condition_number": float(np.linalg.cond(M)),
+        "status": "UNSTABLE" if negative else "COMPUTED",
+        "engineering_validation": "NOT_INDEPENDENTLY_VALIDATED",
+        "interpretation_warning":
+            "Numerical eigenvalue computation only; not an independently validated mechanism model.",
+    }
 
 
 def solve_full_cycle_and_newmark(omega_2=10.0, n_steps=360, damping_ratio=0.02,

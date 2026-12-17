@@ -14,6 +14,7 @@ from four_bar_cd_solver import (
     solve_full_cycle_and_newmark,
     solve_planar_pose,
     solve_planar_cycle,
+    orthonormal_reference_frame,
 )
 
 
@@ -390,7 +391,13 @@ class MechanismHandler(BaseHTTPRequestHandler):
             k_trans = finite_number(config.get("k_trans", 1e8), "k_trans", 1e-12)
             k_rot = finite_number(config.get("k_rot", 1e5), "k_rot", 1e-12)
             k_lock = finite_number(config.get("k_lock", 1e6), "k_lock", 1e-12)
-            omega_2 = finite_number(config.get("omega_2", 10.0), "omega_2", 1e-12)
+            omega_2 = finite_number(config.get("omega_2", 10.0), "omega_2")
+            if omega_2 == 0:
+                raise ValueError("omega_2 must be nonzero.")
+            crank_direction = finite_number(config.get("direction", 1), "direction")
+            if crank_direction not in (-1.0, 1.0):
+                raise ValueError("direction must be 1 or -1.")
+            omega_2_signed = crank_direction * abs(omega_2)
             n_steps = config.get("n_steps", 360)
             if isinstance(n_steps, bool) or not isinstance(n_steps, int):
                 raise ValueError("n_steps must be an integer.")
@@ -430,8 +437,10 @@ class MechanismHandler(BaseHTTPRequestHandler):
                 kinematic_warning = "Joint axes must be parallel to the mechanism plane normal for planar animation."
             else:
                 try:
+                    signed_config = dict(config)
+                    signed_config["omega_2"] = omega_2_signed
                     cycle_data, _, kinematic_warning = resolve_cycle(
-                        config, geometry, omega_2, n_steps
+                        signed_config, geometry, omega_2_signed, n_steps
                     )
                 except ValueError as exc:
                     kinematic_warning = str(exc)
@@ -441,7 +450,9 @@ class MechanismHandler(BaseHTTPRequestHandler):
                 k_trans=k_trans, k_rot=k_rot, k_lock=k_lock,
                 geometry=geometry, masses=mass_values, inertias=inertia_values,
             )
-            rank, singular_values, rank_tol = scaled_svd_rank(A)
+            characteristic_length = float(max(lengths.values()))
+            rank, singular_values, rank_tol = scaled_svd_rank(A, characteristic_length)
+            rank_tol = float(rank_tol)
             mobility = int(A.shape[0] - rank)
             redundancy = int(A.shape[1] - rank)
 
@@ -449,9 +460,11 @@ class MechanismHandler(BaseHTTPRequestHandler):
                 K = A @ Ke @ A.T
                 modal = generalized_modal(K, M)
             except ValueError as exc:
-                modal = {"frequencies_hz": [], "rigid_body_modes": None, "eigenvalues": [], "warning": str(exc)}
+                modal = {"frequencies_hz": [], "rigid_body_modes": None, "eigenvalues": [],
+                         "negative_eigenvalues": None, "status": "INVALID", "warning": str(exc)}
 
-            static_data = {"available": False, "force_n": load, "moment_nm": moment}
+            static_data = {"available": False, "force_n": load, "moment_nm": [float(v) for v in moment],
+                           "status": "UNSUPPORTED"}
             if lock_crank:
                 try:
                     K = A @ Ke @ A.T
@@ -459,21 +472,102 @@ class MechanismHandler(BaseHTTPRequestHandler):
                     r = np.asarray(pts["B"]) - bodies[4]["com"]
                     wrench = np.hstack([np.asarray(load), np.cross(r, np.asarray(load)) + np.asarray(moment)])
                     w_ext[dof_map[4]:dof_map[4] + 6] = wrench
+                    k_condition = float(np.linalg.cond(K))
+                    if not np.isfinite(k_condition) or k_condition >= 1e12:
+                        raise np.linalg.LinAlgError(
+                            f"Static stiffness system is ill-conditioned (condition number {k_condition:.3e})."
+                        )
                     displacement = np.linalg.solve(K, w_ext)
                     force_internal = Ke @ A.T @ displacement
-                    Kp = K[:3, :3]
+                    translations = {
+                        str(bid): displacement[dof_map[bid]:dof_map[bid] + 3].tolist()
+                        for bid in (2, 3, 4)
+                    }
+                    rotations = {
+                        str(bid): displacement[dof_map[bid] + 3:dof_map[bid] + 6].tolist()
+                        for bid in (2, 3, 4)
+                    }
+                    translation_vectors = np.asarray([translations[str(bid)] for bid in (2, 3, 4)])
+                    rotation_vectors = np.asarray([rotations[str(bid)] for bid in (2, 3, 4)])
+                    translation_norm_m = float(np.linalg.norm(translation_vectors))
+                    rotation_norm_rad = float(np.linalg.norm(rotation_vectors))
+                    residual = K @ displacement - w_ext
+                    force_residual = np.zeros(3)
+                    moment_residual = np.zeros(3)
+                    for bid in (2, 3, 4):
+                        idx = dof_map[bid]
+                        force_residual += residual[idx:idx + 3]
+                        moment_residual += residual[idx + 3:idx + 6]
+                    joint_reactions = {}
+                    for name in ("O2", "A", "B", "O4"):
+                        force = np.zeros(3)
+                        moment = np.zeros(3)
+                        components = {}
+                        axis = np.asarray(joint_axes[name], dtype=float)
+                        ex, ey, unit = None, None, None
+                        try:
+                            ex, ey, unit = orthonormal_reference_frame(joint_axes[name])
+                        except ValueError:
+                            pass
+                        for i, label in enumerate(labels):
+                            if not label.startswith(name + "_"):
+                                continue
+                            value = float(force_internal[i])
+                            components[label] = value
+                            if ex is not None:
+                                if label.endswith("_Fx"):
+                                    force += value * ex
+                                elif label.endswith("_Fy"):
+                                    force += value * ey
+                                elif label.endswith("_Fz"):
+                                    force += value * unit
+                                elif label.endswith("_Mx"):
+                                    moment += value * ex
+                                elif label.endswith("_My"):
+                                    moment += value * ey
+                        joint_reactions[name] = {
+                            "force_n": [float(v) for v in force],
+                            "moment_nm": [float(v) for v in moment],
+                            "constraint_components": components,
+                            "status": "APPROXIMATE",
+                            "model": "penalty-joint compliance reconstruction",
+                        }
                     static_data = {
                         "available": True,
                         "force_n": load,
-                        "moment_nm": moment,
+                        "moment_nm": [float(v) for v in moment],
                         "applied_force_magnitude_n": float(np.linalg.norm(load)),
-                        "static_displacement_m": float(np.linalg.norm(displacement[:12]) * 0.0 + np.linalg.norm(displacement)),
-                        "translational_displacement_m": float(np.linalg.norm(displacement[:12:6])) if False else
-                                                        float(np.linalg.norm(displacement[0:12:6])) ,
+                        "status": "APPROXIMATE",
+                        "engineering_validation": "PENALTY_STIFFNESS_MODEL_NOT_INDEPENDENTLY_VALIDATED",
+                        "modelling_assumptions":
+                            "Elastic penalty joints and optional crank lock; not ideal rigid-body statics.",
+                        "generalized_coordinate_order": [
+                            "body2 xyz translation", "body2 xyz rotation",
+                            "body3 xyz translation", "body3 xyz rotation",
+                            "body4 xyz translation", "body4 xyz rotation",
+                        ],
+                        "translational_displacement_m": translation_norm_m,
+                        "translational_displacement_mm": translation_norm_m * 1000.0,
+                        "angular_displacement_rad": rotation_norm_rad,
+                        "angular_displacement_deg": float(np.rad2deg(rotation_norm_rad)),
+                        "body_translations_m": translations,
+                        "body_translations_mm": {
+                            bid: (np.asarray(value) * 1000.0).tolist()
+                            for bid, value in translations.items()
+                        },
+                        "body_rotations_rad": rotations,
+                        "body_rotations_deg": {
+                            bid: np.rad2deg(np.asarray(value)).tolist()
+                            for bid, value in rotations.items()
+                        },
                         "actuator_torque_nm": float(force_internal[-1]) if len(force_internal) else 0.0,
                         "force_internal_n": float(np.linalg.norm(force_internal)),
                         "equilibrium_residual_n": float(np.linalg.norm(K @ displacement - w_ext)),
-                        "angular_deflection_rad": float(np.linalg.norm(displacement[3::6])),
+                        "force_equilibrium_residual_n": float(np.linalg.norm(force_residual)),
+                        "moment_equilibrium_residual_nm": float(np.linalg.norm(moment_residual)),
+                        "stiffness_condition_number": k_condition,
+                        "joint_reactions": joint_reactions,
+                        "equilibrium_residual_force_moment_wrench": float(np.linalg.norm(K @ displacement - w_ext)),
                     }
                 except np.linalg.LinAlgError as exc:
                     static_data["warning"] = f"Static stiffness system is singular: {exc}"
@@ -481,7 +575,7 @@ class MechanismHandler(BaseHTTPRequestHandler):
             sdof = None
             if cycle_data is not None:
                 sdof = solve_full_cycle_and_newmark(
-                    omega_2=omega_2, n_steps=n_steps, damping_ratio=damping,
+                    omega_2=abs(omega_2_signed), n_steps=n_steps, damping_ratio=damping,
                     o2=(0.0, 0.0), o4=(lengths["L1"], 0.0),
                     l2=lengths["L2"], l3=lengths["L3"], l4=lengths["L4"],
                     crank_angle_deg=float(np.degrees(cycle_data["theta2"][0])),
@@ -489,6 +583,8 @@ class MechanismHandler(BaseHTTPRequestHandler):
                     body3_mass=mass_values[3], k_eff=k_trans,
                     force_y=float(load[1]),
                 )
+                sdof["status"] = "APPROXIMATE"
+                sdof["scope"] = "equivalent SDOF oscillator; not four-bar structural deformation or full multibody dynamics"
 
             result = {
                 "status": "ok" if kinematic_warning is None else "warning",
@@ -515,6 +611,7 @@ class MechanismHandler(BaseHTTPRequestHandler):
                 "statics": static_data,
                 "kinematics": None if cycle_data is None else {
                     "valid": True,
+                    "status": "VALIDATED",
                     "grashof": cycle_data["grashof"],
                     "loop_residual_max": cycle_data["loop_residual_max"],
                     "branch": cycle_data["branch"],
@@ -524,16 +621,23 @@ class MechanismHandler(BaseHTTPRequestHandler):
                     "theta2_deg": np.rad2deg(cycle_data["theta2"]).tolist(),
                     "theta3_deg": np.rad2deg(cycle_data["theta3"]).tolist(),
                     "theta4_deg": np.rad2deg(cycle_data["theta4"]).tolist(),
+                    "jacobian_condition": cycle_data["jacobian_condition"].tolist(),
+                    "singular_condition_limit": cycle_data["singular_condition_limit"],
+                    "crank_direction": int(crank_direction),
                     "omega2_rad_s": cycle_data["omega2"].tolist(),
                     "omega3_rad_s": cycle_data["omega3"].tolist(),
                     "omega4_rad_s": cycle_data["omega4"].tolist(),
                     "alpha2_rad_s2": cycle_data["alpha2"].tolist(),
                     "alpha3_rad_s2": cycle_data["alpha3"].tolist(),
                     "alpha4_rad_s2": cycle_data["alpha4"].tolist(),
+                    "a_linear_velocity_m_s": cycle_data["va"].tolist(),
+                    "b_linear_velocity_m_s": cycle_data["vb"].tolist(),
+                    "a_linear_acceleration_m_s2": cycle_data["aa"].tolist(),
+                    "b_linear_acceleration_m_s2": cycle_data["ab"].tolist(),
                     "a_linear_m_s": cycle_data["aa"].tolist(),
                     "b_linear_m_s": cycle_data["ab"].tolist(),
                     "transmission_angle_deg": cycle_data["transmission_angle"].tolist(),
-                    "period_s": 2.0 * np.pi / omega_2,
+                    "period_s": 2.0 * np.pi / abs(omega_2_signed),
                 },
                 "dynamics": sdof,
                 "grashof": None if cycle_data is None else cycle_data["grashof"],

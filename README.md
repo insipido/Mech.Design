@@ -107,6 +107,13 @@ Animation interpolates crank angle using elapsed wall-clock simulation time and 
 - Joint-axis reference frames are constructed as orthonormal right-handed bases.
 - The period is `2*pi/omega_2`; for 10 rad/s it is approximately `0.62831853 s`.
 - Link masses must be positive and finite. Inertia tensors must be finite, symmetric and positive semidefinite. Stiffness and axis vectors are validated.
+- Constraint rank uses characteristic-length rotational scaling followed by column normalization; rank is distinct from finite mechanism mobility.
+- Modal eigenvalues are reported as numerical computation only. Negative eigenvalues are marked unstable and never converted to valid frequencies.
+- Static displacements and reactions use the explicit penalty-compliance model and are labelled approximate until independently validated.
+- For every rigid body, the generalized mass block is [mI(3) 0; 0 I(3)], where I is the full 3x3 inertia tensor about the body center of mass. Off-diagonal inertia terms are retained.
+- Static displacement is reported separately: translational vectors and norm in metres/mm, and rotational vectors and norm in radians/degrees. These quantities never share a norm or unit.
+- The static stiffness model uses each body's 3 translation and 3 small-rotation degrees of freedom in this order: body 2 translation/rotation, body 3 translation/rotation, body 4 translation/rotation.
+- `a_linear_m_s` and `b_linear_m_s` are retained as deprecated aliases for joint linear acceleration. Use `a_linear_acceleration_m_s2` and `b_linear_acceleration_m_s2` for the correctly named SI quantity.
 
 ## Tests
 
@@ -138,9 +145,10 @@ The tests cover coordinate and length modes, exact default lengths, rotated/tran
 
 The Chromium regression executes exact-pose checks at 0°, 45°, 90°, 90.37°, 137.25°, 180°, 270°, and 359.9° with cycle sample counts 30, 60, 360, and 720. The browser suite also tests delayed pose responses at 50 ms, 150 ms, and 300 ms, stale-response rejection, rapid geometry changes, Pause/Stop/Reset, clockwise and counter-clockwise motion, and duplicate animation-loop detection.
 
-Verified in the final full-suite run:
+Verified in the Stage A/P1 regression run:
 
-- 32 Python, API, numerical, and browser tests passed.
+- 34 Python and API tests passed.
+- 1 Playwright browser acceptance test passed.
 - Maximum rendered-angle error: `0.000°`.
 - Maximum link-length error: `1.943e-16 m`.
 - Maximum loop-closure residual: `2.220e-16 m`.
@@ -159,16 +167,16 @@ Git implementation commit: `47501e0b3c510203eddc7a4f09b0b59246d5bf57`.
 
 Full spatial mechanism kinematics and animation, full multibody dynamics, validated joint reactions, and advanced engineering visualization remain unsupported. Spatial/noncoplanar inputs are reported rather than animated with fabricated positions.
 
-P1 items recorded for later work; none are implemented or claimed as resolved by this P0 stabilization:
+P1 correction status:
 
 | Issue | Status | Notes |
 |---|---|---|
-| P1-01 | NOT STARTED | Dimensionally scaled constraint-rank analysis. |
-| P1-02 | NOT STARTED | Preserve complete 3×3 inertia tensors in the mass matrix. |
-| P1-03 | NOT STARTED | Correct static displacement reporting and units. |
-| P1-04 | NOT STARTED | Calculate individual joint reaction forces and moments. |
-| P1-05 | NOT STARTED | Independently validate modal frequencies. |
-| P1-06 | NOT STARTED | Broader singularity detection and numerical conditioning improvements. |
+| P1-01 | RESOLVED | Constraint rank applies characteristic-length rotational scaling, then column normalization. |
+| P1-02 | RESOLVED | Complete 3×3 inertia tensors are retained in six-degree-of-freedom body mass blocks. |
+| P1-03 | RESOLVED | Translation and rotation displacement units and individual body components are separate. |
+| P1-04 | PARTIALLY RESOLVED | Compliance-model joint reactions and actuator torque are exposed; independent rigid-body reaction equilibrium remains incomplete. |
+| P1-05 | PARTIALLY RESOLVED | Symmetric generalized modal solver includes negative, rigid, mass-condition and singular-mass checks; numerical and engineering status are separated. |
+| P1-06 | PARTIALLY RESOLVED | SVD, Jacobian conditioning and cycle singularity checks are improved; independent toggle-position benchmarks remain. |
 
 Previous issue register from `directions.txt`:
 
@@ -180,19 +188,19 @@ Previous issue register from `directions.txt`:
 | I-04 | RESOLVED | Impossible length configurations return structured validation errors. |
 | I-05 | RESOLVED | XYZ coordinates and 3D Euclidean lengths are preserved. |
 | I-06 | RESOLVED | API validates numerical, geometry, joint and simulation inputs. |
-| I-07 | NOT STARTED | P1 branch-tracking expansion is outside P0 scope. |
-| I-08 | NOT STARTED | P1 scaled constraint-rank work is outside P0 scope. |
+| I-07 | PARTIALLY RESOLVED | Fixed branch selection is preserved by exact pose solving; continuous branch transition validation remains. |
+| I-08 | RESOLVED | Constraint rank uses characteristic-length scaling, column normalization, and documented tolerance. |
 | I-09 | PARTIALLY RESOLVED | Axis basis and compatibility checks corrected; broader P1 joint-axis analysis remains. |
-| I-10 | NOT STARTED | P1 static-analysis interface/reaction work is outside P0 scope. |
-| I-11 | NOT STARTED | P1 displacement reporting changes are outside P0 scope. |
-| I-12 | NOT STARTED | P1 modal-analysis validation is outside P0 scope. |
+| I-10 | PARTIALLY RESOLVED | Static locking, displacement units, separate residuals, and approximate joint reactions are implemented. |
+| I-11 | RESOLVED | Translational and angular displacement are reported independently with SI and degree/mm conversions. |
+| I-12 | PARTIALLY RESOLVED | Modal numerical status, negative eigenvalues and rigid modes are separated; independently solved benchmarks remain. |
 | I-13 | PARTIALLY RESOLVED | Animation uses elapsed time and the initial-angle phase; broader P1 validation remains. |
 | I-14 | PARTIALLY RESOLVED | Animated geometry and force arrows are reused; broader P1 renderer work remains. |
-| I-15 | NOT STARTED | P1 mass-property UI work is outside P0 scope. |
+| I-15 | RESOLVED | Backend and interface expose masses and editable symmetric 3×3 inertia tensors. |
 | I-16 | NOT STARTED | P2 analytical derivative work is outside P0 scope. |
 | I-17 | NOT STARTED | P2 actuator-torque work is outside P0 scope. |
 | I-18 | NOT STARTED | P2 multibody dynamics is outside P0 scope. |
 | I-19 | NOT STARTED | P2 CAD-style visualization is outside P0 scope. |
-| I-20 | NOT STARTED | P2 engineering graphs are outside P0 scope. |
+| I-20 | PARTIALLY RESOLVED | Selectable kinematic plots and animation cursor are implemented; reaction/dynamics graph datasets remain limited. |
 | I-21 | RESOLVED | Focused Python/API tests and browser acceptance checks executed. |
 | I-22 | PARTIALLY RESOLVED | P0 behavior, API, numerical conventions and limitations documented; P1/P2 documentation remains. |
